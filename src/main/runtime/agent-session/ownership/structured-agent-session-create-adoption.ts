@@ -162,7 +162,8 @@ async function resolveAdoptedConversationName(input: {
   providerSessionId: string
   transcriptPath: string
 }): Promise<string | undefined> {
-  if (!isAiVaultTitleAgent(input.agent)) {
+  // Saved Grok titles name terminal tabs only.
+  if (input.agent === 'grok' || !isAiVaultTitleAgent(input.agent)) {
     return undefined
   }
   // Naming is cosmetic: a failed lookup, or one queued behind a History scan, must not hold up the resume.

@@ -2,8 +2,18 @@ import { basename } from 'node:path'
 import type { AiVaultSession } from '../../../../shared/ai-vault/contracts/ai-vault-types'
 import { buildAiVaultResumeCommand } from '../../../../shared/ai-vault/resume/ai-vault-resume-command'
 import { isDefinitiveAbsence } from '../../../../shared/errors/definitive-filesystem-absence'
+import { isWslUncPath } from '../../../../shared/file-access/wsl-paths'
+import {
+  NodeFileNotRegularError,
+  NodeFileReadTooLargeError,
+  readNodeFileWithinLimit
+} from '../../../../shared/file-content/node-bounded-file-reader'
 import { extractString } from '../../../../shared/text/trimmed-string'
-import { wslGatedReadFile } from '../../../native-chat/transcript-filesystem/wsl-transcript-fs-access'
+import {
+  readTranscriptSlice,
+  wslGatedReadFile,
+  wslGatedStat
+} from '../../../native-chat/transcript-filesystem/wsl-transcript-fs-access'
 import { WslTranscriptFsError } from '../../../native-chat/transcript-filesystem/wsl-transcript-fs-error'
 import { asRecord } from '../../parsing/session-record-fields'
 import { normalizeTitleText } from '../../parsing/session-scanner-text-normalization'
@@ -21,9 +31,33 @@ type GrokAgentHostMetadata = {
   updatedAt: string | null
 }
 
-async function readMetadata(path: string, signal?: AbortSignal) {
+const GROK_METADATA_MAX_BYTES = 1024 * 1024
+
+async function readMetadataText(path: string, signal?: AbortSignal): Promise<string | null> {
+  if (isWslUncPath(path)) {
+    const stats = await wslGatedStat(path, 'scan', signal)
+    return stats.isFile() && stats.size <= GROK_METADATA_MAX_BYTES
+      ? (await readTranscriptSlice(path, 0, stats.size, 'scan', signal)).toString('utf8')
+      : null
+  }
   try {
-    const content = await wslGatedReadFile(path, 'utf-8', 'scan', signal)
+    const options = { regularFileOnly: true, signal }
+    const { buffer } = await readNodeFileWithinLimit(path, GROK_METADATA_MAX_BYTES, options)
+    return buffer.toString('utf8')
+  } catch (error) {
+    if (error instanceof NodeFileNotRegularError || error instanceof NodeFileReadTooLargeError) {
+      return null
+    }
+    throw error
+  }
+}
+
+export async function readGrokMetadataRecord(path: string, signal?: AbortSignal) {
+  try {
+    const content = await readMetadataText(path, signal)
+    if (content === null) {
+      return null
+    }
     noteAiVaultScanContentRead(signal, Buffer.byteLength(content))
     return asRecord(JSON.parse(content) as unknown)
   } catch (error) {
@@ -45,7 +79,7 @@ export async function readGrokAgentHostMetadata(
   signal?: AbortSignal
 ): Promise<GrokAgentHostMetadata | null> {
   const path = grokAgentHostMetadataPath(transcriptPath)
-  const record = path ? await readMetadata(path, signal) : null
+  const record = path ? await readGrokMetadataRecord(path, signal) : null
   if (!record || record.sessionId !== basename(transcriptPath, '.jsonl')) {
     return null
   }

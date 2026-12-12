@@ -125,7 +125,8 @@ function cacheSessionTitles(sessions: readonly AiVaultSession[], generation: num
     return
   }
   for (const session of sessions) {
-    if (isAiVaultTitleAgent(session.agent) && session.title.trim()) {
+    // Grok titles are read by id, so its sessions would only evict other agents' entries.
+    if (session.agent !== 'grok' && isAiVaultTitleAgent(session.agent) && session.title.trim()) {
       cacheServiceTitle(titleIndex, {
         agent: session.agent,
         sessionId: session.sessionId,

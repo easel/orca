@@ -1,5 +1,6 @@
 import {
   AI_VAULT_ANTIGRAVITY_SESSION_TITLES_RUNTIME_CAPABILITY,
+  AI_VAULT_GROK_SESSION_TITLES_RUNTIME_CAPABILITY,
   AI_VAULT_SESSION_TITLE_REFRESH_RUNTIME_CAPABILITY
 } from '../../../../../../shared/ai-vault/contracts/ai-vault-runtime-capabilities'
 import { lastVerifiedRuntimeStatus } from '../../../../../../shared/remote-runtime/host-status/runtime-host-status'
@@ -8,7 +9,8 @@ import { parsePaneKey } from '../../../../../../shared/workspace-layout/stable-p
 import { findRegisteredTerminalTab } from '@/runtime/hosted-terminals/mounted-surfaces/mounted-terminal-tab-registry'
 import {
   isAiVaultTitleAgent,
-  sameAiVaultSessionTitle
+  sameAiVaultSessionTitle,
+  type AiVaultTitleAgent
 } from '../../../../../../shared/ai-vault/contracts/ai-vault-session-title'
 import type { AppState } from '@/store/types'
 import {
@@ -56,21 +58,28 @@ export function supportsSessionTitleRefresh(
   )
 }
 
-/** Older paired hosts reject `antigravity` in `aiVault.resolveSessionTitles`; skip until advertised. */
+/** Older paired hosts reject these agents in `aiVault.resolveSessionTitles`; skip until advertised. */
+const TITLE_AGENT_CAPABILITIES: Partial<Record<AiVaultTitleAgent, string>> = {
+  antigravity: AI_VAULT_ANTIGRAVITY_SESSION_TITLES_RUNTIME_CAPABILITY,
+  grok: AI_VAULT_GROK_SESSION_TITLES_RUNTIME_CAPABILITY
+}
+
+const TITLE_HOST_CAPABILITIES = [
+  AI_VAULT_SESSION_TITLE_REFRESH_RUNTIME_CAPABILITY,
+  ...Object.values(TITLE_AGENT_CAPABILITIES)
+]
+
 export function supportsAiVaultTitleRequest(
   statuses: RuntimeStatuses,
   request: AiVaultTitleRequest
 ): boolean {
-  if (request.agent !== 'antigravity' || request.executionHostId === 'local') {
+  const capability = TITLE_AGENT_CAPABILITIES[request.agent]
+  if (!capability || request.executionHostId === 'local') {
     return true
   }
   return (
     request.executionHostId.startsWith('runtime:') &&
-    runtimeHasCapability(
-      statuses,
-      request.executionHostId.slice(8),
-      AI_VAULT_ANTIGRAVITY_SESSION_TITLES_RUNTIME_CAPABILITY
-    )
+    runtimeHasCapability(statuses, request.executionHostId.slice(8), capability)
   )
 }
 
@@ -87,26 +96,11 @@ export function changedTitleRefreshHosts(
   for (const environmentId of new Set([...current.keys(), ...prior.keys()])) {
     if (
       current.get(environmentId) !== prior.get(environmentId) &&
-      (runtimeHasCapability(
-        current,
-        environmentId,
-        AI_VAULT_SESSION_TITLE_REFRESH_RUNTIME_CAPABILITY
-      ) !==
-        runtimeHasCapability(
-          prior,
-          environmentId,
-          AI_VAULT_SESSION_TITLE_REFRESH_RUNTIME_CAPABILITY
-        ) ||
-        runtimeHasCapability(
-          current,
-          environmentId,
-          AI_VAULT_ANTIGRAVITY_SESSION_TITLES_RUNTIME_CAPABILITY
-        ) !==
-          runtimeHasCapability(
-            prior,
-            environmentId,
-            AI_VAULT_ANTIGRAVITY_SESSION_TITLES_RUNTIME_CAPABILITY
-          ))
+      TITLE_HOST_CAPABILITIES.some(
+        (capability) =>
+          runtimeHasCapability(current, environmentId, capability) !==
+          runtimeHasCapability(prior, environmentId, capability)
+      )
     ) {
       changed.add(`runtime:${environmentId}`)
     }

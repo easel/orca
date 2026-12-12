@@ -22,6 +22,7 @@ import {
   readAntigravityMetadataTitles,
   withAntigravityMetadataTitles
 } from '../scanners/antigravity/session-scanner-antigravity-title-index'
+import { readGrokSessionTitle } from '../scanners/grok/session-scanner-grok-title'
 import {
   createAntigravitySummaryTitleLookup,
   type AntigravitySummaryTitleLookup
@@ -45,6 +46,12 @@ async function readOneTitle(
 ): Promise<AiVaultSessionTitle | null> {
   if (signal?.aborted) {
     return null
+  }
+  if (request.agent === 'grok') {
+    const title = await readGrokSessionTitle(request.sessionId, signal)
+    return title && !signal?.aborted
+      ? { agent: request.agent, sessionId: request.sessionId, title, kind: 'named' }
+      : null
   }
   const transcriptPath = request.transcriptPath?.trim()
   if (!transcriptPath) {
