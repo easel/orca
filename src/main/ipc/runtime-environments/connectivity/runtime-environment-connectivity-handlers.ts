@@ -58,6 +58,8 @@ import {
   isHostWindowDocument
 } from '../teammate-view/teammate-view-channel'
 import { isTeammateViewSelector } from '../../../bots/team-share/teammate-view-caller'
+import { windowOfSender } from '../../../window/app-window-registry'
+import { assertFullTrustRemoteIpcCall } from '../../../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
 import { noteRuntimeEnvironmentConnectRequested } from '../pairing/runtime-environment-pairing-refusal-registry'
 import { publicRuntimeEnvironmentWithHostKey } from '../catalog/runtime-environment-host-key'
 import { clearSshCredentialDeclinedForEnvironment } from '../../../ssh/authentication/ssh-credential-decline'
@@ -267,7 +269,12 @@ function registerPassiveCallHandler(
   ipcMain.handle(
     'runtimeEnvironments:call',
     async (event, args: WindowCallArgs): Promise<RuntimeRpcResponse<unknown>> => {
-      if (isTeammateViewSelector(args.selector)) {
+      const teammateView = isTeammateViewSelector(args.selector)
+      assertFullTrustRemoteIpcCall(event, args.method, teammateView, {
+        fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
+        windowOfSender
+      })
+      if (teammateView) {
         return answerTeammateViewCall(args, isHostWindowDocument(event))
       }
       const relayed = relayedWslHostCall(getUserDataPath(), args)

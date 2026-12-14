@@ -21,6 +21,7 @@ import {
 } from '../runtime/rpc/methods/eager-rpc-method-registry'
 import { DesktopRuntimeSenderLifecycle } from './runtime-client/desktop-runtime-sender-lifecycle'
 import { windowOfSender } from '../window/app-window-registry'
+import { assertFullTrustDesktopIpcSender } from '../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
 import { runWithWindowWriteAttribution } from '../observability/window-write-attribution'
 import { publishMobileProjectSections } from '../runtime/sidebar-inputs/catalog/mobile-project-sections-snapshot'
 import { setTeammateViewHost } from './runtime-environments/teammate-view/teammate-view-channel'
@@ -157,6 +158,10 @@ export function registerRuntimeHandlers(runtime: OrcaRuntimeService): void {
       if (event.senderFrame !== event.sender.mainFrame) {
         throw new Error('Runtime RPC call must originate from the current main frame')
       }
+      assertFullTrustDesktopIpcSender(event, args.method, {
+        fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
+        windowOfSender
+      })
       const senderWindow = windowOfSender(event.sender)
       const attribution = senderWindow
         ? {
@@ -203,6 +208,10 @@ export function registerRuntimeHandlers(runtime: OrcaRuntimeService): void {
       if (event.senderFrame !== event.sender.mainFrame) {
         throw new Error('Runtime subscription must originate from the current main frame')
       }
+      assertFullTrustDesktopIpcSender(event, args.method, {
+        fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
+        windowOfSender
+      })
       const senderSubscriptions = desktopSenders.subscriptionsFor(event.sender)
       const connectionId = desktopSenders.connectionIdFor(event.sender)
       const previous = senderSubscriptions.get(args.subscriptionId)

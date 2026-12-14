@@ -19,6 +19,8 @@ import {
   parseGitHubWorkItemMutation
 } from '../source-control/github-work-item-mutation-events'
 import { DesktopRuntimeSenderLifecycle } from './desktop-runtime-sender-lifecycle'
+import { windowOfSender } from '../../window/app-window-registry'
+import { assertFullTrustDesktopIpcSender } from '../../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
 
 export type BackendRuntimeControlClient = {
   callRuntimeControl(
@@ -117,6 +119,10 @@ export function createBackendRuntimeForwarder(
           if (event.senderFrame !== event.sender.mainFrame) {
             throw new Error('Runtime RPC call must originate from the current main frame')
           }
+          assertFullTrustDesktopIpcSender(event, args.method, {
+            fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
+            windowOfSender
+          })
           try {
             // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: The private backend control peer returns the RpcDispatcher's RuntimeRpcResponse directly.
             return (await backend.callRuntimeControl(BACKEND_RUNTIME_CALL_METHOD, {
@@ -140,6 +146,10 @@ export function createBackendRuntimeForwarder(
           if (event.senderFrame !== event.sender.mainFrame) {
             throw new Error('Runtime subscription must originate from the current main frame')
           }
+          assertFullTrustDesktopIpcSender(event, args.method, {
+            fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
+            windowOfSender
+          })
           const sender = event.sender
           const { subscriptionId } = args
           const senderSubscriptions = senders.subscriptionsFor(sender)
