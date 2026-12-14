@@ -298,6 +298,9 @@ export abstract class DaemonPtySpawnResult extends DaemonPtySpawnRequest {
         pid,
         ...(providerWslDistro !== undefined ? { wslDistro: providerWslDistro } : {}),
         ...(providerSequence ? { providerSequence } : {}),
+        ...(opts.oneShotCommand !== undefined && result.snapshot
+          ? daemonReattachSnapshotFields(result.snapshot, providerSequence)
+          : {}),
         ...(seededFromMemory ? { historySeeded: true as const } : {})
       })
     }

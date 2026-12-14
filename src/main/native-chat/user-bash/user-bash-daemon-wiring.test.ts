@@ -36,7 +36,10 @@ import { launchUserBashPty } from './user-bash-pty-launch'
 
 type SpawnSubprocessOpts = Parameters<TerminalHostOptions['spawnSubprocess']>[0]
 
-function createMockSubprocess(immediateExit?: { output?: string; code: number }): SubprocessHandle {
+function createMockSubprocess(immediateExit?: {
+  output?: string | readonly string[]
+  code: number
+}): SubprocessHandle {
   let notifyExit: ((code: number) => void) | null = null
   const exit = (): void => notifyExit?.(immediateExit?.code ?? 0)
   return {
@@ -49,8 +52,14 @@ function createMockSubprocess(immediateExit?: { output?: string; code: number })
     forceKill: exit,
     signal() {},
     onData(callback) {
-      if (immediateExit?.output) {
-        callback(immediateExit.output)
+      if (!immediateExit?.output) {
+        return
+      }
+      const chunks = Array.isArray(immediateExit.output)
+        ? immediateExit.output
+        : [immediateExit.output]
+      for (const chunk of chunks) {
+        callback(chunk)
       }
     },
     onExit(callback) {
@@ -63,7 +72,7 @@ function createMockSubprocess(immediateExit?: { output?: string; code: number })
   }
 }
 
-function createDeferredMockSubprocess(): {
+function createDeferredMockSubprocess(initialOutput?: string | readonly string[]): {
   subprocess: SubprocessHandle
   emitData: (data: string) => void
   emitExit: (code: number) => void
@@ -86,6 +95,13 @@ function createDeferredMockSubprocess(): {
       signal() {},
       onData(callback) {
         onDataCb = callback
+        if (!initialOutput) {
+          return
+        }
+        const chunks = Array.isArray(initialOutput) ? initialOutput : [initialOutput]
+        for (const chunk of chunks) {
+          callback(chunk)
+        }
       },
       onExit(callback) {
         onExitCb = callback
@@ -97,7 +113,134 @@ function createDeferredMockSubprocess(): {
   }
 }
 
+function forceFirstChunkAsyncThroughRealWriteSync(): () => boolean {
+  let forcedFirstChunkAsync = false
+  const origWriteFireAndForget = HeadlessEmulator.prototype.writeFireAndForget
+  vi.spyOn(HeadlessEmulator.prototype, 'writeFireAndForget').mockImplementation(function (
+    this: HeadlessEmulator,
+    data: string
+  ) {
+    if (!forcedFirstChunkAsync) {
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test temporarily clears xterm _core.writeSync on chunk 1 only so chunk 2+ and write('') run real tryWriteSync.
+      const core = (this as unknown as { terminal?: { _core?: { writeSync?: unknown } } }).terminal
+        ?._core
+      if (core && typeof core.writeSync === 'function') {
+        forcedFirstChunkAsync = true
+        const origWriteSync = core.writeSync
+        core.writeSync = undefined
+        try {
+          origWriteFireAndForget.call(this, data)
+        } finally {
+          core.writeSync = origWriteSync
+        }
+        return
+      }
+    }
+    origWriteFireAndForget.call(this, data)
+  })
+  return () => forcedFirstChunkAsync
+}
+
+async function replaySnapshotLines(snapshot: string, cols = 80, rows = 24): Promise<string[]> {
+  const emulator = new HeadlessEmulator({ cols, rows })
+  try {
+    await emulator.write(snapshot)
+    return emulator.getVisibleLines().filter((line) => line.length > 0)
+  } finally {
+    emulator.dispose()
+  }
+}
+
+async function runDeferredStreamExitRace(
+  adapter: DaemonPtyAdapter,
+  deferred: ReturnType<typeof createDeferredMockSubprocess>,
+  opts: {
+    expectPreAttachSnapshot: boolean
+    postAttachData: string
+    exitCode: number
+    runLaunch: () => ReturnType<typeof launchUserBashPty>
+  }
+) {
+  let resolveExitSeen!: () => void
+  const exitSeen = new Promise<void>((resolve) => {
+    resolveExitSeen = resolve
+  })
+  const unsubExit = adapter.onExit((event) => {
+    if (event.code === opts.exitCode) {
+      resolveExitSeen()
+    }
+  })
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test holds createOrAttach reply until stream data+exit arrive from daemon.
+  const client = (
+    adapter as unknown as {
+      client: { request: (type: string, payload: unknown, ...rest: unknown[]) => Promise<unknown> }
+    }
+  ).client
+  const origRequest = client.request.bind(client)
+  vi.spyOn(client, 'request').mockImplementation(
+    async (type: string, payload: unknown, ...rest: unknown[]) => {
+      const reply = (await origRequest(type, payload, ...rest)) as { snapshot: unknown }
+      if (type === 'createOrAttach') {
+        if (opts.expectPreAttachSnapshot) {
+          expect(reply.snapshot).not.toBeNull()
+        } else {
+          expect(reply.snapshot).toBeNull()
+        }
+        deferred.emitData(opts.postAttachData)
+        deferred.emitExit(opts.exitCode)
+        await exitSeen
+      }
+      return reply
+    }
+  )
+  try {
+    return await opts.runLaunch()
+  } finally {
+    unsubExit()
+  }
+}
+
 const TEST_ONE_SHOT_CAPABILITY = 'test-per-launch-one-shot-capability-token'
+
+function installCapturedController(
+  fixture: Awaited<ReturnType<typeof setupMainOwnedWorkspace>>,
+  adapter: DaemonPtyAdapter,
+  cwd: string
+) {
+  const { runtime } = fixture
+  const deps = {
+    ...makeRuntimePtySpawnTestDeps(),
+    store: (runtime as unknown as { store: unknown }).store as never
+  }
+  const captured: {
+    spawnArgs?: Record<string, unknown>
+    ptySpawnOpts?: Record<string, unknown>
+  } = {}
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: createTerminal exercises only spawn/write/kill/getForegroundProcess.
+  runtime.setPtyController({
+    spawn: async (args: Record<string, unknown>) => {
+      captured.spawnArgs = args
+      const ctx = createRuntimePtySpawnState(deps, args as never)
+      await prepareRuntimePtySpawn(ctx)
+      await buildRuntimePtySpawnOptions(ctx)
+      captured.ptySpawnOpts = ctx.spawnOptions as unknown as Record<string, unknown>
+      const spawned = await adapter.spawn(ctx.spawnOptions)
+      fixture.bindPane(args.tabId as string, args.leafId as string, spawned.id)
+      return spawned
+    },
+    write: () => true,
+    kill: () => true,
+    getForegroundProcess: async () => null
+  } as never)
+  vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
+    id: WORKTREE_ID,
+    path: cwd,
+    connectionId: null,
+    repo: null,
+    folderWorkspace: null
+  })
+  return captured
+}
 
 describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', () => {
   let dir: string
@@ -165,35 +308,7 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
       .spyOn(agentHookServer, 'buildPtyEnv')
       .mockReturnValue({ ORCA_AGENT_HOOK_TOKEN: 'leaked-hook-token', ORCA_AGENT_HOOK_PORT: '9999' })
 
-    const deps = {
-      ...makeRuntimePtySpawnTestDeps(),
-      store: (runtime as unknown as { store: unknown }).store as never
-    }
-    let capturedSpawnArgs: Record<string, unknown> | undefined
-    let capturedPtySpawnOpts: Record<string, unknown> | undefined
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: createTerminal exercises only spawn/write/kill/getForegroundProcess.
-    runtime.setPtyController({
-      spawn: async (args: Record<string, unknown>) => {
-        capturedSpawnArgs = args
-        const ctx = createRuntimePtySpawnState(deps, args as never)
-        await prepareRuntimePtySpawn(ctx)
-        await buildRuntimePtySpawnOptions(ctx)
-        capturedPtySpawnOpts = ctx.spawnOptions as unknown as Record<string, unknown>
-        const spawned = await adapter.spawn(ctx.spawnOptions)
-        fixture.bindPane(args.tabId as string, args.leafId as string, spawned.id)
-        return spawned
-      },
-      write: () => true,
-      kill: () => true,
-      getForegroundProcess: async () => null
-    } as never)
-    vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
-      id: WORKTREE_ID,
-      path: dir,
-      connectionId: null,
-      repo: null,
-      folderWorkspace: null
-    })
+    const captured = installCapturedController(fixture, adapter, dir)
 
     await runtime.createTerminal(`id:${WORKTREE_ID}`, {
       surfaceOwner: false,
@@ -207,11 +322,11 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     expect(buildWorkspaceEnvSpy).not.toHaveBeenCalled()
     expect(injectProjectEnvSpy).not.toHaveBeenCalled()
     expect(agentHookEnvSpy).not.toHaveBeenCalled()
-    expect(capturedSpawnArgs).toMatchObject({
+    expect(captured.spawnArgs).toMatchObject({
       oneShotCommand: 'printf ok',
       isolateEnvironment: true
     })
-    expect(capturedPtySpawnOpts).toMatchObject({
+    expect(captured.ptySpawnOpts).toMatchObject({
       oneShotCommand: 'printf ok',
       isolateEnvironment: true,
       historyIsolationEnabled: false
@@ -262,35 +377,7 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
       .spyOn(terminalProjectEnv, 'injectTerminalProjectEnv')
       .mockResolvedValue()
 
-    const deps = {
-      ...makeRuntimePtySpawnTestDeps(),
-      store: (runtime as unknown as { store: unknown }).store as never
-    }
-    let capturedSpawnArgs: Record<string, unknown> | undefined
-    let capturedPtySpawnOpts: Record<string, unknown> | undefined
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: createTerminal exercises only spawn/write/kill/getForegroundProcess.
-    runtime.setPtyController({
-      spawn: async (args: Record<string, unknown>) => {
-        capturedSpawnArgs = args
-        const ctx = createRuntimePtySpawnState(deps, args as never)
-        await prepareRuntimePtySpawn(ctx)
-        await buildRuntimePtySpawnOptions(ctx)
-        capturedPtySpawnOpts = ctx.spawnOptions as unknown as Record<string, unknown>
-        const spawned = await adapter.spawn(ctx.spawnOptions)
-        fixture.bindPane(args.tabId as string, args.leafId as string, spawned.id)
-        return spawned
-      },
-      write: () => true,
-      kill: () => true,
-      getForegroundProcess: async () => null
-    } as never)
-    vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
-      id: WORKTREE_ID,
-      path: dir,
-      connectionId: null,
-      repo: null,
-      folderWorkspace: null
-    })
+    const captured = installCapturedController(fixture, adapter, dir)
 
     await runtime.createTerminal(`id:${WORKTREE_ID}`, {
       surfaceOwner: false,
@@ -300,10 +387,10 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
 
     expect(buildWorkspaceEnvSpy).toHaveBeenCalledTimes(1)
     expect(injectProjectEnvSpy).toHaveBeenCalledTimes(1)
-    expect('oneShotCommand' in (capturedSpawnArgs ?? {})).toBe(false)
-    expect('isolateEnvironment' in (capturedSpawnArgs ?? {})).toBe(false)
-    expect('oneShotCommand' in (capturedPtySpawnOpts ?? {})).toBe(false)
-    expect('isolateEnvironment' in (capturedPtySpawnOpts ?? {})).toBe(false)
+    expect('oneShotCommand' in (captured.spawnArgs ?? {})).toBe(false)
+    expect('isolateEnvironment' in (captured.spawnArgs ?? {})).toBe(false)
+    expect('oneShotCommand' in (captured.ptySpawnOpts ?? {})).toBe(false)
+    expect('isolateEnvironment' in (captured.ptySpawnOpts ?? {})).toBe(false)
     expect(capturedSubprocessOpts).toHaveLength(1)
     expect('oneShotCommand' in capturedSubprocessOpts[0]!).toBe(false)
     expect('isolateEnvironment' in capturedSubprocessOpts[0]!).toBe(false)
@@ -468,19 +555,15 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     }
   }
 
-  it('settles an immediately-exiting one-shot through launchUserBashPty with exit code and fenced snapshot', async () => {
+  it('settles an immediately-exiting one-shot through launchUserBashPty with exit code and fenced FIFO snapshot', async () => {
     vi.stubEnv('SHELL', '/bin/sh')
-    // Force async @xterm/headless parsing so missing the emulator write fence drops queued output.
-    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: spy forces async terminal.write path to prove write fencing.
-    vi.spyOn(
-      HeadlessEmulator.prototype as unknown as { tryWriteSync: () => boolean },
-      'tryWriteSync'
-    ).mockReturnValue(false)
+    // Force async parsing only on chunk 1 while keeping real tryWriteSync active on chunk 2+ and write('').
+    const didForceFirstChunkAsync = forceFirstChunkAsyncThroughRealWriteSync()
 
     await withFastExitDaemonRuntime(
       () =>
         createMockSubprocess({
-          output: 'alpha-line\r\nbeta-line\r\ngamma-line\r\n',
+          output: ['alpha-line\r\n', 'beta-line\r\n', 'gamma-line\r\n'],
           code: 7
         }),
       async ({ runtime }) => {
@@ -489,6 +572,7 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
           command: 'printf "alpha\\nbeta\\ngamma\\n" && exit 7'
         })
 
+        expect(didForceFirstChunkAsync()).toBe(true)
         expect(launched.status).toBe('completed')
         if (launched.status !== 'completed') {
           throw new Error('Expected completed one-shot launch')
@@ -496,9 +580,12 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
         expect(launched.ptyId).toBeTruthy()
         expect(launched.exitedBeforeSpawnReply).toBe(true)
         expect(launched.exitCode).toBe(7)
-        expect(launched.snapshot).toContain('alpha-line')
-        expect(launched.snapshot).toContain('beta-line')
-        expect(launched.snapshot).toContain('gamma-line')
+        const lines = await replaySnapshotLines(
+          launched.snapshot ?? '',
+          launched.snapshotCols,
+          launched.snapshotRows
+        )
+        expect(lines).toEqual(['alpha-line', 'beta-line', 'gamma-line'])
       }
     )
   })
@@ -569,53 +656,59 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     await withFastExitDaemonRuntime(
       () => deferred.subprocess,
       async ({ runtime, adapter }) => {
-        let resolveExitSeen!: () => void
-        const exitSeen = new Promise<void>((resolve) => {
-          resolveExitSeen = resolve
+        const launched = await runDeferredStreamExitRace(adapter, deferred, {
+          expectPreAttachSnapshot: false,
+          postAttachData: 'stream-line-1\r\nstream-line-2\r\n',
+          exitCode: 9,
+          runLaunch: () =>
+            launchUserBashPty(runtime, {
+              workspaceId: WORKTREE_ID,
+              command: 'printf "stream-line-1\\nstream-line-2\\n" && exit 9'
+            })
         })
-        const unsubExit = adapter.onExit((event) => {
-          if (event.code === 9) {
-            resolveExitSeen()
-          }
-        })
-        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test holds createOrAttach reply until stream data+exit arrive from daemon.
-        const client = (
-          adapter as unknown as {
-            client: {
-              request: (type: string, payload: unknown, ...rest: unknown[]) => Promise<unknown>
-            }
-          }
-        ).client
-        const origRequest = client.request.bind(client)
-        vi.spyOn(client, 'request').mockImplementation(
-          async (type: string, payload: unknown, ...rest: unknown[]) => {
-            const reply = (await origRequest(type, payload, ...rest)) as { snapshot: unknown }
-            if (type === 'createOrAttach') {
-              expect(reply.snapshot).toBeNull()
-              deferred.emitData('stream-line-1\r\nstream-line-2\r\n')
-              deferred.emitExit(9)
-              await exitSeen
-            }
-            return reply
-          }
-        )
-        try {
-          const launched = await launchUserBashPty(runtime, {
-            workspaceId: WORKTREE_ID,
-            command: 'printf "stream-line-1\\nstream-line-2\\n" && exit 9'
-          })
-
-          expect(launched.status).toBe('completed')
-          if (launched.status !== 'completed') {
-            throw new Error('Expected completed one-shot launch')
-          }
-          expect(launched.exitedBeforeSpawnReply).toBe(true)
-          expect(launched.exitCode).toBe(9)
-          expect(launched.snapshot).toContain('stream-line-1')
-          expect(launched.snapshot).toContain('stream-line-2')
-        } finally {
-          unsubExit()
+        expect(launched.status).toBe('completed')
+        if (launched.status !== 'completed') {
+          throw new Error('Expected completed one-shot launch')
         }
+        expect(launched.exitedBeforeSpawnReply).toBe(true)
+        expect(launched.exitCode).toBe(9)
+        expect(launched.snapshot).toContain('stream-line-1')
+        expect(launched.snapshot).toContain('stream-line-2')
+      }
+    )
+  })
+
+  it('preserves pre-attach prefix and post-attach stream output without duplication when a one-shot exits after attach and before spawn reply', async () => {
+    vi.stubEnv('SHELL', '/bin/sh')
+    const didForceFirstChunkAsync = forceFirstChunkAsyncThroughRealWriteSync()
+    const deferred = createDeferredMockSubprocess(['pre-attach-1\r\n', 'pre-attach-partial'])
+    await withFastExitDaemonRuntime(
+      () => deferred.subprocess,
+      async ({ runtime, adapter }) => {
+        const launched = await runDeferredStreamExitRace(adapter, deferred, {
+          expectPreAttachSnapshot: true,
+          postAttachData: '-continued\r\npost-attach-3\r\n',
+          exitCode: 9,
+          runLaunch: () =>
+            launchUserBashPty(runtime, {
+              workspaceId: WORKTREE_ID,
+              command:
+                'printf "pre-attach-1\\npre-attach-partial-continued\\npost-attach-3\\n" && exit 9'
+            })
+        })
+        expect(didForceFirstChunkAsync()).toBe(true)
+        expect(launched.status).toBe('completed')
+        if (launched.status !== 'completed') {
+          throw new Error('Expected completed one-shot launch')
+        }
+        expect(launched.exitedBeforeSpawnReply).toBe(true)
+        expect(launched.exitCode).toBe(9)
+        const lines = await replaySnapshotLines(
+          launched.snapshot ?? '',
+          launched.snapshotCols,
+          launched.snapshotRows
+        )
+        expect(lines).toEqual(['pre-attach-1', 'pre-attach-partial-continued', 'post-attach-3'])
       }
     )
   })

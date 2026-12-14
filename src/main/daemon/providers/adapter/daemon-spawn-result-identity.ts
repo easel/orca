@@ -20,7 +20,7 @@ export function daemonSpawnResultIdentity(
 export function daemonReattachSnapshotFields(
   reattachSnapshot: TerminalSnapshot,
   providerSequence: PtySpawnResult['providerSequence']
-): Partial<PtySpawnResult> {
+): Partial<PtySpawnResult> & { pendingEscapeTailAnsi?: string } {
   const isAltScreen = reattachSnapshot.modes.alternateScreen
   const snapshotPrefix = reattachSnapshot.scrollbackAnsi + reattachSnapshot.rehydrateSequences
   const snapshotFrame = reattachSnapshot.snapshotAnsi
@@ -100,13 +100,19 @@ export function buildDaemonEarlyExitSpawnResult(
     ? daemonReattachSnapshotFields(result.snapshot, undefined)
     : undefined
   const bufferedOutput = operation.oneShotOutputBySessionId?.get(sessionId)?.join('')
-  const earlySnapshotFields = snapshotFields
-    ? bufferedOutput
-      ? { ...snapshotFields, snapshot: `${snapshotFields.snapshot ?? ''}${bufferedOutput}` }
-      : snapshotFields
-    : operation.oneShotOutputBySessionId
-      ? { snapshot: bufferedOutput ?? '' }
-      : {}
+  const earlySnapshotFields = (() => {
+    if (snapshotFields) {
+      if (!bufferedOutput) {
+        return snapshotFields
+      }
+      const { pendingEscapeTailAnsi, ...restSnapshotFields } = snapshotFields
+      return {
+        ...restSnapshotFields,
+        snapshot: `${snapshotFields.snapshot ?? ''}${pendingEscapeTailAnsi ?? ''}${bufferedOutput}`
+      }
+    }
+    return operation.oneShotOutputBySessionId ? { snapshot: bufferedOutput ?? '' } : {}
+  })()
   return {
     id: sessionId,
     exitedBeforeSpawnReply: true,

@@ -156,30 +156,40 @@ export async function spawnAndPublishSession(
   }
   physical.useRecovery(recoverUnpublishedTerminalSession(session))
   opts.onPhysicalOwner?.(session.physicalCompletion, terminalSessionExitCode(session))
-  if (!session.isAlive) {
-    if (opts.oneShotCommand !== undefined) {
+  const finishEarlyExitedOneShot = async (): Promise<CreateOrAttachResult> => {
+    let observedChunks = session.outputChunks
+    for (let pass = 0; pass < 8; pass++) {
       session.prepareForFinalSnapshot()
       await session.settleShellOwnershipConfirmation()
-      const snapshot = session.getSnapshot()
-      const exitCode = session.exitCode ?? 0
-      const exitCause = session.exitCause
-      const incarnationId = session.incarnationId
-      const shellState = session.shellState
-      const metadata = getDaemonSessionResultMetadata(session)
-      session.dispose()
-      return {
-        isNew: true,
-        snapshot,
-        pid: subprocess.pid,
-        shellState,
-        incarnationId,
-        ...metadata,
-        exitedBeforeSpawnReply: true as const,
-        exitCode,
-        ...(exitCause ? { exitCause } : {}),
-        ...(cwdReadableByDaemon !== null ? { cwdReadableByDaemon } : {}),
-        attachToken: Symbol('one-shot-exited')
+      if (session.outputChunks === observedChunks) {
+        break
       }
+      observedChunks = session.outputChunks
+    }
+    const snapshot = session.getSnapshot()
+    const exitCode = session.exitCode ?? 0
+    const exitCause = session.exitCause
+    const incarnationId = session.incarnationId
+    const shellState = session.shellState
+    const metadata = getDaemonSessionResultMetadata(session)
+    session.dispose()
+    return {
+      isNew: true,
+      snapshot,
+      pid: subprocess.pid,
+      shellState,
+      incarnationId,
+      ...metadata,
+      exitedBeforeSpawnReply: true as const,
+      exitCode,
+      ...(exitCause ? { exitCause } : {}),
+      ...(cwdReadableByDaemon !== null ? { cwdReadableByDaemon } : {}),
+      attachToken: Symbol('one-shot-exited')
+    }
+  }
+  if (!session.isAlive) {
+    if (opts.oneShotCommand !== undefined) {
+      return await finishEarlyExitedOneShot()
     }
     const error = terminalStartError(
       'agent_session_exited_during_start',
@@ -196,6 +206,24 @@ export async function spawnAndPublishSession(
   } catch (error) {
     void session.physicalCompletion.then(session.dispose.bind(session))
     throw error
+  }
+
+  let preAttachSnapshot: ReturnType<Session['getSnapshot']> = null
+  if (opts.oneShotCommand !== undefined && session.outputChunks > 0) {
+    // Fence pre-attach writes before attaching so split pre/post-attach output is preserved without duplication.
+    let observedChunks = session.outputChunks
+    for (let pass = 0; pass < 8; pass++) {
+      session.startupIngress.snapshotBarrier()
+      await session.settleShellOwnershipConfirmation()
+      if (!session.isAlive) {
+        return await finishEarlyExitedOneShot()
+      }
+      if (session.outputChunks === observedChunks) {
+        break
+      }
+      observedChunks = session.outputChunks
+    }
+    preAttachSnapshot = session.getSnapshot()
   }
 
   if (opts.isCanceled?.()) {
@@ -265,7 +293,7 @@ export async function spawnAndPublishSession(
 
   return {
     isNew: true,
-    snapshot: null,
+    snapshot: preAttachSnapshot,
     pid: subprocess.pid,
     shellState: session.shellState,
     incarnationId: session.incarnationId,
