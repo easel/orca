@@ -136,6 +136,23 @@ export abstract class OrcaRuntimeWithSerializeHeadlessTerminalBuffer extends Orc
     }
   }
 
+  /** Drains the model, then reads the main screen. Alternate-screen frames are not included. */
+  async readHeadlessNormalBufferText(ptyId: string): Promise<{
+    lines: string[]
+    usedAlternateScreen: boolean
+  } | null> {
+    const state = this.readableHeadlessTerminal(ptyId)
+    if (!state) {
+      return null
+    }
+    await state.writeChain
+    await state.ownership.settle()
+    if (this.readableHeadlessTerminal(ptyId) !== state) {
+      return null
+    }
+    return state.emulator.readNormalBufferText()
+  }
+
   protected disposeHeadlessTerminalOnExit(ptyId: string): void {
     const hold = this.headlessExitHolds.get(ptyId)
     const state = this.headlessTerminals.get(ptyId)

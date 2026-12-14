@@ -287,6 +287,10 @@ export class HeadlessEmulator {
     return this.terminal.buffer.active.type === 'alternate'
   }
 
+  readNormalBufferText(): { lines: string[]; usedAlternateScreen: boolean } {
+    return emulatorRows.readHeadlessNormalBufferText(this.terminal)
+  }
+
   /** Carry parser state across handoff so split escape sequences survive. */
   get partialEscapeTailAnsi(): string {
     return this.partialEscapeTail
