@@ -251,49 +251,30 @@ describe('one-shot user-shell launch plan', () => {
     expect(plan.shellArgs).not.toContain('-NoExit')
     expect(plan.startupCommandDeliveredInShellArgs).toBe(true)
 
-    const usingScript =
-      "using namespace System.IO\nusing namespace System.Text\n[Path]::GetFileName('a/b')"
-    const usingPlan = createPtyShellLaunchPlan(
-      {
-        sessionId: 'pane',
-        cols: 100,
-        rows: 30,
-        cwd: 'C:\\repo',
-        shellOverride: 'pwsh.exe',
-        oneShotCommand: usingScript,
-        isolateEnvironment: true
-      },
-      createDaemonPtyEnvironment({
-        sessionId: 'pane',
-        cols: 100,
-        rows: 30,
-        isolateEnvironment: true
-      })
-    )
-    expect(usingPlan.shellArgs[2]).toBe(
-      "using namespace System.IO\nusing namespace System.Text\ntry { Set-Location -LiteralPath 'C:\\repo' -ErrorAction Stop } catch { Write-Error $_; exit 1 }\n[Path]::GetFileName('a/b')"
-    )
-
-    const inlineUsingPlan = createPtyShellLaunchPlan(
-      {
-        sessionId: 'pane',
-        cols: 100,
-        rows: 30,
-        cwd: 'C:\\repo',
-        shellOverride: 'pwsh.exe',
-        oneShotCommand: "using namespace System.IO; [Path]::GetFileName('a/b')",
-        isolateEnvironment: true
-      },
-      createDaemonPtyEnvironment({
-        sessionId: 'pane',
-        cols: 100,
-        rows: 30,
-        isolateEnvironment: true
-      })
-    )
-    expect(inlineUsingPlan.shellArgs[2]).toBe(
-      "using namespace System.IO;\ntry { Set-Location -LiteralPath 'C:\\repo' -ErrorAction Stop } catch { Write-Error $_; exit 1 }\n [Path]::GetFileName('a/b')"
-    )
+    for (const usingScript of [
+      "  # comment\nUSING namespace System.IO\n[Path]::GetFileName('a/b')",
+      "using assembly 'C:\\libs;v1\\Foo.dll'\nGet-Location"
+    ]) {
+      expect(() =>
+        createPtyShellLaunchPlan(
+          {
+            sessionId: 'pane',
+            cols: 100,
+            rows: 30,
+            cwd: 'C:\\repo',
+            shellOverride: 'pwsh.exe',
+            oneShotCommand: usingScript,
+            isolateEnvironment: true
+          },
+          createDaemonPtyEnvironment({
+            sessionId: 'pane',
+            cols: 100,
+            rows: 30,
+            isolateEnvironment: true
+          })
+        )
+      ).toThrow(/do not support leading `using` declarations/)
+    }
   })
 
   it('uses Git Bash -lc on Windows', () => {

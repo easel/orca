@@ -12,11 +12,10 @@ import { buildWslExecArgs } from '../../../shared/shell/wsl/wsl-login-shell-comm
 import type { WslSessionContext } from './wsl-session-context'
 
 const WSL_WINDOWS_DRIVE_PATH = /^([A-Za-z]):[/\\]/
-const POWERSHELL_LEADING_USING_RE = /^using[ \t]+(?:namespace|module|assembly)\b[^\r\n;]*/i
+const POWERSHELL_LEADING_USING_WORD_RE = /^using\b/i
 
-function insertPowerShellCwdRestore(command: string, restoreCwd: string): string {
+function assertNoLeadingPowerShellUsing(command: string): void {
   let cursor = 0
-  let insertAt = 0
   while (cursor < command.length) {
     const rest = command.slice(cursor)
     const ws = /^[ \t\r\n]+/.exec(rest)
@@ -27,7 +26,7 @@ function insertPowerShellCwdRestore(command: string, restoreCwd: string): string
     if (rest.startsWith('<#')) {
       const end = rest.indexOf('#>', 2)
       if (end === -1) {
-        break
+        return
       }
       cursor += end + 2
       continue
@@ -37,29 +36,13 @@ function insertPowerShellCwdRestore(command: string, restoreCwd: string): string
       cursor += nl === -1 ? rest.length : nl + 1
       continue
     }
-    const usingStmt = POWERSHELL_LEADING_USING_RE.exec(rest)
-    if (!usingStmt) {
-      break
+    if (POWERSHELL_LEADING_USING_WORD_RE.test(rest)) {
+      throw new Error(
+        'PowerShell one-shot commands do not support leading `using` declarations; invoke a script file instead.'
+      )
     }
-    cursor += usingStmt[0].length
-    if (command[cursor] === ';') {
-      cursor += 1
-    } else if (command[cursor] === '\r' && command[cursor + 1] === '\n') {
-      cursor += 2
-    } else if (command[cursor] === '\n' || command[cursor] === '\r') {
-      cursor += 1
-    }
-    insertAt = cursor
+    return
   }
-  if (insertAt === 0) {
-    return `${restoreCwd}\n${command}`
-  }
-  const prefix = command.slice(0, insertAt)
-  const suffix = command.slice(insertAt)
-  const sepBefore = /[\r\n]$/.test(prefix) ? '' : '\n'
-  return suffix
-    ? `${prefix}${sepBefore}${restoreCwd}\n${suffix}`
-    : `${prefix}${sepBefore}${restoreCwd}`
 }
 
 function buildStrictWslCdCommand(cwd: string | null): string {
@@ -145,8 +128,9 @@ export function resolveOneShotWindowsLaunch(
     env.CHERE_INVOKING ??= '1'
     shellArgs = ['-lc', oneShotCommand]
   } else if (base === 'pwsh.exe' || base === 'powershell.exe') {
+    assertNoLeadingPowerShellUsing(oneShotCommand)
     const restoreCwd = `try { Set-Location -LiteralPath ${quoteStartupArg(nativeCwd, 'powershell')} -ErrorAction Stop } catch { Write-Error $_; exit 1 }`
-    shellArgs = ['-NoLogo', '-Command', insertPowerShellCwdRestore(oneShotCommand, restoreCwd)]
+    shellArgs = ['-NoLogo', '-Command', `${restoreCwd}\n${oneShotCommand}`]
     for (const c of resolveWindowsPowerShellSpawnChain(shellPath, { env })) {
       if (['pwsh.exe', 'powershell.exe'].includes(pathWin32.basename(c).toLowerCase())) {
         windowsFallbackAttempts.push({
