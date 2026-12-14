@@ -46,6 +46,17 @@ const HUMAN_BASH_ENV_ALLOWLIST_WIN32 = new Set(
   ).split(' ')
 )
 
+const MANAGED_DATA_ACCOUNT_ENV_KEYS = new Set([
+  'XDG_DATA_HOME',
+  'XDG_STATE_HOME',
+  'OPENCODE_AUTH_CONTENT',
+  'OPENCODE_DB',
+  'ORCA_DATA_ACCOUNT_PROVIDER',
+  'ORCA_DATA_ACCOUNT_DATA_HOME',
+  'ORCA_DATA_ACCOUNT_STATE_HOME',
+  'ORCA_DATA_ACCOUNT_ORIGINAL_ENV'
+])
+
 const LOCALE_ENV_KEY_RE = /^LC_[A-Z0-9_]+$/
 const DISALLOWED_HUMAN_BASH_ENV_KEY_RE =
   /^ORCA_|(?:^|_)(?:TOKEN|SECRET|PASSWORD|API_KEY|PRIVATE_KEY|COOKIE|CREDENTIALS?)(?:$|_)/i
@@ -164,7 +175,16 @@ export function buildHumanBashEnvironment(
   baseEnv: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): Record<string, string> {
-  const sourceEnv: Record<string, string | undefined> = { ...baseEnv }
+  const sourceEnv: Record<string, string | undefined> = {}
+  const caseInsensitive = platform === 'win32'
+  for (const [key, value] of Object.entries(baseEnv)) {
+    if (value === undefined) {
+      continue
+    }
+    const upper = key.toUpperCase()
+    const normalizedKey = caseInsensitive && MANAGED_DATA_ACCOUNT_ENV_KEYS.has(upper) ? upper : key
+    sourceEnv[normalizedKey] = value
+  }
   restoreManagedDataAccountEnvironment(sourceEnv)
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(sourceEnv)) {
@@ -173,7 +193,6 @@ export function buildHumanBashEnvironment(
     }
   }
   removeChromiumDisabledSessionBus(env)
-  const caseInsensitive = platform === 'win32'
   if (!hasEnvKey(env, 'TERM', caseInsensitive)) {
     env.TERM = 'xterm-256color'
   }

@@ -162,6 +162,31 @@ describe('buildHumanBashEnvironment', () => {
 
     expect(withoutSnapshot.XDG_DATA_HOME).toBeUndefined()
     expect(withoutSnapshot.XDG_STATE_HOME).toBeUndefined()
+
+    const winMixedCase = buildHumanBashEnvironment(
+      {
+        USERPROFILE: 'C:\\Users\\alice',
+        Path: 'C:\\Windows\\System32',
+        Xdg_Data_Home: 'C:\\orca-managed\\opencode\\data',
+        xdg_state_home: 'C:\\orca-managed\\opencode\\state',
+        Orca_Data_Account_Provider: 'opencode',
+        orca_data_account_data_home: 'C:\\orca-managed\\opencode\\data',
+        Orca_Data_Account_State_Home: 'C:\\orca-managed\\opencode\\state',
+        orca_data_account_original_env: JSON.stringify({
+          XDG_DATA_HOME: 'C:\\Users\\alice\\AppData\\Local\\xdg-data',
+          XDG_STATE_HOME: null,
+          OPENCODE_AUTH_CONTENT: null,
+          OPENCODE_DB: null
+        })
+      },
+      'win32'
+    )
+
+    expect(winMixedCase.XDG_DATA_HOME).toBe('C:\\Users\\alice\\AppData\\Local\\xdg-data')
+    expect(winMixedCase.Xdg_Data_Home).toBeUndefined()
+    expect(winMixedCase.XDG_STATE_HOME).toBeUndefined()
+    expect(winMixedCase.xdg_state_home).toBeUndefined()
+    expect(winMixedCase.Orca_Data_Account_Provider).toBeUndefined()
   })
 
   it('includes the required isolation keys in HUMAN_BASH_ENV_KEYS_TO_DELETE', () => {
@@ -225,6 +250,50 @@ describe('one-shot user-shell launch plan', () => {
     )
     expect(plan.shellArgs).not.toContain('-NoExit')
     expect(plan.startupCommandDeliveredInShellArgs).toBe(true)
+
+    const usingScript =
+      "using namespace System.IO\nusing namespace System.Text\n[Path]::GetFileName('a/b')"
+    const usingPlan = createPtyShellLaunchPlan(
+      {
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        cwd: 'C:\\repo',
+        shellOverride: 'pwsh.exe',
+        oneShotCommand: usingScript,
+        isolateEnvironment: true
+      },
+      createDaemonPtyEnvironment({
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        isolateEnvironment: true
+      })
+    )
+    expect(usingPlan.shellArgs[2]).toBe(
+      "using namespace System.IO\nusing namespace System.Text\ntry { Set-Location -LiteralPath 'C:\\repo' -ErrorAction Stop } catch { Write-Error $_; exit 1 }\n[Path]::GetFileName('a/b')"
+    )
+
+    const inlineUsingPlan = createPtyShellLaunchPlan(
+      {
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        cwd: 'C:\\repo',
+        shellOverride: 'pwsh.exe',
+        oneShotCommand: "using namespace System.IO; [Path]::GetFileName('a/b')",
+        isolateEnvironment: true
+      },
+      createDaemonPtyEnvironment({
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        isolateEnvironment: true
+      })
+    )
+    expect(inlineUsingPlan.shellArgs[2]).toBe(
+      "using namespace System.IO;\ntry { Set-Location -LiteralPath 'C:\\repo' -ErrorAction Stop } catch { Write-Error $_; exit 1 }\n [Path]::GetFileName('a/b')"
+    )
   })
 
   it('uses Git Bash -lc on Windows', () => {
