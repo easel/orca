@@ -39,6 +39,10 @@ import {
   isCwdReadableByThisProcess
 } from './terminal-host-session-process'
 import type { TerminalHostSessionCreateDependencies } from './terminal-host-session-create'
+import {
+  createBoundedOneShotCapture,
+  wrapOneShotSubprocess
+} from './one-shot-output-capture'
 const oneShotOutputBySession = new WeakMap<Session, () => string>()
 
 export function isOneShotSession(session: Session): boolean {
@@ -139,20 +143,10 @@ export async function spawnAndPublishSession(
   let recordRoot = (root: WslGuestRoot): void => {
     heldRoot = root
   }
-  const oneShotChunks: string[] | null = opts.oneShotCommand !== undefined ? [] : null
+  const oneShotCapture =
+    opts.oneShotCommand !== undefined ? createBoundedOneShotCapture() : null
   const sessionSubprocess: SubprocessHandle =
-    oneShotChunks === null
-      ? subprocess
-      : {
-          ...subprocess,
-          onData: (cb) =>
-            subprocess.onData((data) => {
-              if (data.length > 0) {
-                oneShotChunks.push(data)
-              }
-              cb(data)
-            })
-        }
+    oneShotCapture === null ? subprocess : wrapOneShotSubprocess(subprocess, oneShotCapture)
   const session = new Session({
     sessionId: opts.sessionId,
     cols: size.cols,
@@ -186,8 +180,8 @@ export async function spawnAndPublishSession(
       ? { shellReadyTimeoutMs: opts.shellReadyTimeoutMs }
       : {})
   })
-  if (oneShotChunks !== null) {
-    oneShotOutputBySession.set(session, () => oneShotChunks.join(''))
+  if (oneShotCapture !== null) {
+    oneShotOutputBySession.set(session, () => oneShotCapture.frameText())
   }
   recordRoot = (root) => recordSessionWslGuestRoot(session, root)
   if (heldRoot) {
@@ -196,8 +190,8 @@ export async function spawnAndPublishSession(
   physical.useRecovery(recoverUnpublishedTerminalSession(session))
   opts.onPhysicalOwner?.(session.physicalCompletion, terminalSessionExitCode(session))
   if (!session.isAlive) {
-    if (oneShotChunks !== null) {
-      const oneShotOutput = oneShotChunks.join('')
+    if (oneShotCapture !== null) {
+      const oneShotOutput = oneShotCapture.frameText()
       const exitCode = session.exitCode ?? 0
       const exitCause = session.exitCause
       const incarnationId = session.incarnationId

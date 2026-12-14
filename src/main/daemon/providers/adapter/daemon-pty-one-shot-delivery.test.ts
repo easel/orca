@@ -227,4 +227,49 @@ describe.skipIf(process.platform === 'win32')('one-shot completion delivery', ()
     expect(exits).toHaveLength(1)
     expect(exits[0]).toMatchObject({ code: 3, oneShotOutput: 'kept-more' })
   })
+
+  it('keeps an early one-shot spawn frame within 16 KB', async () => {
+    const head = 'FRAME_HEAD_'
+    const tail = '_FRAME_TAIL'
+    const full = `${head}${'m'.repeat(40_000)}${tail}`
+    let onExitCb: ((code: number) => void) | null = null
+    await start(() => ({
+      pid: 44559,
+      getForegroundProcess: () => null,
+      write() {},
+      resize() {},
+      kill: () => onExitCb?.(0),
+      terminateOwnedTree: () => 'unavailable' as const,
+      forceKill: () => onExitCb?.(0),
+      signal() {},
+      onData(callback) {
+        callback(full)
+      },
+      onExit(callback) {
+        onExitCb = callback
+        callback(9)
+      },
+      dispose() {}
+    }))
+
+    const result = await adapter.spawn({
+      sessionId: 'bounded-one-shot',
+      cols: 80,
+      rows: 24,
+      cwd: dir,
+      oneShotCommand: 'printf big',
+      isolateEnvironment: true
+    })
+
+    expect(exits).toEqual([])
+    expect(typeof result.snapshot).toBe('string')
+    const snapshot = result.snapshot
+    if (typeof snapshot !== 'string') {
+      return
+    }
+    expect(Buffer.byteLength(snapshot)).toBeLessThanOrEqual(16_384)
+    expect(snapshot.startsWith(head)).toBe(true)
+    expect(snapshot.endsWith(tail)).toBe(true)
+    expect(snapshot).not.toBe(full)
+  })
 })
