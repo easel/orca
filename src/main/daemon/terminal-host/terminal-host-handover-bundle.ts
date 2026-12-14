@@ -220,6 +220,8 @@ export function adoptHandoverSessionRecord(params: {
     }
     let session: Session
     try {
+      // One-shot sessions never reach here: export refuses them so this Session cannot
+      // drop their accumulator. A record is an ordinary terminal handover.
       session = new Session({
         ...baseOpts,
         handoverOutput: hydrateOutputPlaneHandoverState(record.output)

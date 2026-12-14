@@ -20,6 +20,7 @@ import type {
   CanImportHandoverResult,
   ExportHandoverStateResult
 } from '../protocol/daemon-handover-protocol'
+import { isOneShotSession } from './terminal-host-session-publish'
 import {
   adoptHandoverSessionRecord,
   forEachHandoverBundleLine,
@@ -73,6 +74,11 @@ export async function exportTerminalHostHandover(
   const liveSessions = Array.from(access.sessions.values()).filter((s) => s.isAlive)
   if (liveSessions.length === 0) {
     return { ok: false, reason: 'no_live_sessions' }
+  }
+  // Adoption builds a new Session and drops the one-shot accumulator. Refuse instead of
+  // continuing the command without its output identity; it keeps running on this daemon.
+  if (liveSessions.some((session) => isOneShotSession(session))) {
+    return { ok: false, reason: 'one_shot_session' }
   }
   const rustClient = getActiveRustPtyHostClient()
   if (!rustClient || !rustClient.isDetachedHost || !rustClient.endpoint) {
