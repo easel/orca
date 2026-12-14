@@ -4,8 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DaemonServer } from '../../daemon/server/daemon-server'
+import { DaemonClient } from '../../daemon/transport/client/daemon-client'
 import { getDaemonSocketPath } from '../../daemon/launch/daemon-spawner'
 import { DaemonPtyAdapter } from '../../daemon/providers/adapter/daemon-pty-adapter'
+import { LocalPtyProvider } from '../../providers/local-pty/local-pty-provider'
 import type { SubprocessHandle } from '../../daemon/sessions/session-subprocess-handle'
 import type { TerminalHostOptions } from '../../daemon/terminal-host/terminal-host-options'
 import { createDaemonPtyEnvironment } from '../../daemon/pty-subprocess/spawn-environment'
@@ -51,8 +53,12 @@ function createMockSubprocess(): SubprocessHandle {
   }
 }
 
+const TEST_ONE_SHOT_CAPABILITY = 'test-per-launch-one-shot-capability-token'
+
 describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', () => {
   let dir: string
+  let socketPath: string
+  let tokenPath: string
   let server: DaemonServer
   let adapter: DaemonPtyAdapter
   let previousProvider: ReturnType<typeof getLocalPtyProvider>
@@ -70,11 +76,12 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
       exit: () => {},
       getAppMetrics: () => []
     })
-    const socketPath = getDaemonSocketPath(dir)
-    const tokenPath = join(dir, 'test.token')
+    socketPath = getDaemonSocketPath(dir)
+    tokenPath = join(dir, 'test.token')
     server = new DaemonServer({
       socketPath,
       tokenPath,
+      oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY,
       spawnSubprocess: (opts) => {
         capturedSubprocessOpts.push(opts)
         return createMockSubprocess()
@@ -82,7 +89,11 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
       hostTerminalLedgerDir: join(dir, 'terminals')
     })
     await server.start()
-    adapter = new DaemonPtyAdapter({ socketPath, tokenPath })
+    adapter = new DaemonPtyAdapter({
+      socketPath,
+      tokenPath,
+      oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY
+    })
     previousProvider = getLocalPtyProvider()
     setLocalPtyProvider(adapter)
   })
@@ -252,6 +263,108 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     expect('oneShotCommand' in capturedSubprocessOpts[0]!).toBe(false)
     expect('isolateEnvironment' in capturedSubprocessOpts[0]!).toBe(false)
     expect(capturedSubprocessOpts[0]!.env?.ORCA_WORKSPACE_ID).toBe(WORKTREE_ID)
+  })
+
+  it('rejects raw daemon admission when oneShotAuthToken is missing or wrong', async () => {
+    const rawClient = new DaemonClient({ socketPath, tokenPath })
+    try {
+      await rawClient.ensureConnected()
+      expect(rawClient.getDaemonIdentity()?.oneShotIsolation).toBe(true)
+
+      await expect(
+        rawClient.request('createOrAttach', {
+          sessionId: 'raw-unauth-missing',
+          cols: 80,
+          rows: 24,
+          cwd: dir,
+          oneShotCommand: 'id',
+          isolateEnvironment: true
+        })
+      ).rejects.toThrow('one_shot_isolation_unauthorized')
+
+      await expect(
+        rawClient.request('createOrAttach', {
+          sessionId: 'raw-unauth-wrong',
+          cols: 80,
+          rows: 24,
+          cwd: dir,
+          oneShotCommand: 'id',
+          isolateEnvironment: true,
+          oneShotAuthToken: 'wrong-capability-token'
+        })
+      ).rejects.toThrow('one_shot_isolation_unauthorized')
+
+      expect(capturedSubprocessOpts).toHaveLength(0)
+    } finally {
+      rawClient.disconnect()
+    }
+  })
+
+  it('fails closed when connected to an unsupported daemon without oneShotIsolation capability', async () => {
+    const legacyDir = mkdtempSync(join(tmpdir(), 'user-bash-legacy-daemon-'))
+    const legacySocketPath = getDaemonSocketPath(legacyDir)
+    const legacyTokenPath = join(legacyDir, 'legacy.token')
+    const legacySpawns: SpawnSubprocessOpts[] = []
+    const legacyServer = new DaemonServer({
+      socketPath: legacySocketPath,
+      tokenPath: legacyTokenPath,
+      spawnSubprocess: (opts) => {
+        legacySpawns.push(opts)
+        return createMockSubprocess()
+      },
+      hostTerminalLedgerDir: join(legacyDir, 'terminals')
+    })
+    const legacyAdapter = new DaemonPtyAdapter({
+      socketPath: legacySocketPath,
+      tokenPath: legacyTokenPath,
+      oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY
+    })
+    try {
+      await legacyServer.start()
+      await expect(
+        legacyAdapter.spawn({
+          cols: 80,
+          rows: 24,
+          cwd: legacyDir,
+          oneShotCommand: 'id',
+          isolateEnvironment: true
+        })
+      ).rejects.toThrow('one_shot_isolation_unsupported')
+      expect(legacySpawns).toHaveLength(0)
+    } finally {
+      legacyAdapter.dispose()
+      await legacyServer.shutdown()
+      rmSync(legacyDir, { recursive: true, force: true })
+    }
+  })
+
+  it('fails closed on non-daemon fallback providers instead of opening a normal local shell', async () => {
+    const deps = makeRuntimePtySpawnTestDeps()
+    setLocalPtyProvider(new LocalPtyProvider())
+    const localCtx = createRuntimePtySpawnState(deps, {
+      cols: 80,
+      rows: 24,
+      cwd: dir,
+      oneShotCommand: 'id',
+      isolateEnvironment: true
+    })
+    await expect(prepareRuntimePtySpawn(localCtx)).rejects.toThrow(
+      'one_shot_isolation_requires_daemon'
+    )
+
+    // Degraded daemon routing fresh spawns to local fallback must also refuse.
+    setLocalPtyProvider({
+      routesFreshSpawnsToLocalProvider: true
+    } as never)
+    const degradedCtx = createRuntimePtySpawnState(deps, {
+      cols: 80,
+      rows: 24,
+      cwd: dir,
+      isolateEnvironment: true
+    })
+    await expect(prepareRuntimePtySpawn(degradedCtx)).rejects.toThrow(
+      'one_shot_isolation_requires_daemon'
+    )
   })
 })
 

@@ -59,6 +59,12 @@ export async function prepareRuntimePtySpawn(
     !ctx.preAdoptedStablePane && !args.isolateEnvironment && isClaudeLaunchCommand(args.command)
   ctx.isDaemonHostSpawn =
     !(ctx.provider instanceof LocalPtyProvider) && !routesFreshSpawnsToLocalProvider(ctx.provider)
+  if (
+    (args.oneShotCommand !== undefined || args.isolateEnvironment === true) &&
+    (!ctx.isDaemonHostSpawn || Boolean(args.connectionId))
+  ) {
+    throw new Error('one_shot_isolation_requires_daemon')
+  }
   ctx.callerRequestedSessionId = args.sessionId
   ctx.requestedSessionId =
     ctx.callerRequestedSessionId ??
