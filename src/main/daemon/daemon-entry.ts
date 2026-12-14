@@ -56,6 +56,9 @@ async function main(): Promise<void> {
   // The parent closes startup stderr after readiness; later EPIPE errors must not kill the daemon.
   process.stderr.on('error', () => {})
   setDaemonProcessName()
+  // Read and strip the per-launch desktop capability before any PTY can inherit process.env.
+  const oneShotIsolationAuthToken = process.env.ORCA_DAEMON_ONE_SHOT_CAPABILITY?.trim() || undefined
+  delete process.env.ORCA_DAEMON_ONE_SHOT_CAPABILITY
 
   const {
     socketPath,
@@ -236,6 +239,7 @@ async function main(): Promise<void> {
       process.ppid === 1 &&
       process.env.ORCA_PROVIDER_HOST === '1' &&
       process.execPath.endsWith('/Orca Agents.app/Contents/MacOS/Orca Agents'),
+    ...(oneShotIsolationAuthToken ? { oneShotIsolationAuthToken } : {}),
     ...(pidPath ? { pidPath } : {}),
     ...(launchNonce ? { launchNonce } : {}),
     ...(pidPath ? { startedAtMs } : {}),

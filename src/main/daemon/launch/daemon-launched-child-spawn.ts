@@ -59,6 +59,8 @@ export type DaemonChildSpawnOptions = {
   fdClosingExec?: string
   /** Resolved `orca-terminal-host` path passed to external Bun AOT daemons (which lack Electron's resourcesPath). */
   rustPtyHostBin?: string
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string
 }
 
 export function buildDaemonScriptArgs(
@@ -172,6 +174,9 @@ export function spawnDaemonChildProcess(
     ORCA_USER_DATA_PATH: userDataPath,
     ...(desktopAotRuntime !== null && options.rustPtyHostBin && !process.env.ORCA_TERMINAL_HOST_BIN
       ? { ORCA_TERMINAL_HOST_BIN: options.rustPtyHostBin }
+      : {}),
+    ...(options.oneShotIsolationAuthToken
+      ? { ORCA_DAEMON_ONE_SHOT_CAPABILITY: options.oneShotIsolationAuthToken }
       : {})
   }
   deleteEnvKeys(daemonEnv, [ORCA_DESKTOP_BUN_AOT_RUNTIME_ENV])
