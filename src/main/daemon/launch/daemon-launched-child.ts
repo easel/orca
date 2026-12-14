@@ -121,11 +121,12 @@ async function launchDaemonChildAttempt(
     }
   }
   child.stderr?.on('data', onStartupStderr)
-  // A live stderr pipe retains the parent event loop and blocks Electron exit.
-  const releaseStderr = (): void => {
+  // A live startup pipe retains the parent event loop and blocks Electron exit.
+  const releaseStartupPipes = (): void => {
     collectingStderr = false
     child.stderr?.off('data', onStartupStderr)
     child.stderr?.destroy()
+    child.stdin?.destroy()
   }
 
   let launchedIdentity: DaemonEndpointIdentity | null = null
@@ -151,7 +152,7 @@ async function launchDaemonChildAttempt(
       if (stderrTail) {
         console.warn(`[daemon] startup failed; captured stderr tail:\n${stderrTail}`)
       }
-      releaseStderr()
+      releaseStartupPipes()
       const startupError = stderrTail
         ? new Error(`${error.message}\nDaemon stderr (tail):\n${stderrTail}`)
         : error
@@ -203,7 +204,7 @@ async function launchDaemonChildAttempt(
         // Release listeners so they do not retain the launch closure.
         cleanupStartupListeners()
         // Release parent event-loop references while the detached daemon keeps running.
-        releaseStderr()
+        releaseStartupPipes()
         child.disconnect()
         child.unref()
         watchLaunchedDaemonExit(child, readyIdentity.pid)

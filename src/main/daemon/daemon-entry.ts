@@ -1,6 +1,6 @@
 import '../memory/host-malloc-tunables-claim'
 import '../ipc/pty/host-env/inherited-orca-identity-claim'
-import { parseArgs } from './launch/daemon-command-arguments'
+import { parseArgs, readOneShotCapabilityFromStdin } from './launch/daemon-command-arguments'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -56,9 +56,6 @@ async function main(): Promise<void> {
   // The parent closes startup stderr after readiness; later EPIPE errors must not kill the daemon.
   process.stderr.on('error', () => {})
   setDaemonProcessName()
-  // Read and strip the per-launch desktop capability before any PTY can inherit process.env.
-  const oneShotIsolationAuthToken = process.env.ORCA_DAEMON_ONE_SHOT_CAPABILITY?.trim() || undefined
-  delete process.env.ORCA_DAEMON_ONE_SHOT_CAPABILITY
 
   const {
     socketPath,
@@ -70,8 +67,13 @@ async function main(): Promise<void> {
     spawnerExecPath,
     loginSessionWatch,
     freshDaemonScope,
+    oneShotCapabilityStdin,
     logFilePath
   } = parseArgs(process.argv.slice(2))
+  // Read and drop the stdin capability once before any helper or PTY can inherit fd 0.
+  const oneShotIsolationAuthToken = oneShotCapabilityStdin
+    ? await readOneShotCapabilityFromStdin()
+    : undefined
   const startedAtMs = Date.now() - process.uptime() * 1000
   // Keep the extracted AppImage generation alive after its launcher exits.
   void leaseAppImageGenerationForCurrentProcess()
