@@ -34,13 +34,17 @@ export type ConnectedDaemonClient = {
 type DaemonClientConnectionOptions = {
   token: string
   protocolVersion: number
-  identity: Partial<Record<Exclude<ProviderRelayCapability, 'toolRelayFront'>, true>> & {
+  identity: Partial<
+    Record<
+      Exclude<ProviderRelayCapability, 'toolRelayFront'> | 'providerSpawn' | 'oneShotIsolation',
+      true
+    >
+  > & {
     launchNonce: string | null
     startedAtMs: number | null
     entryPath: string | null
     appVersion: string | null
     spawnerExecPath: string | null
-    providerSpawn?: true
     /** Advertised as `toolRelayFront`; its `tool-relay` connections are spliced into it. */
     toolRelayFront?: DaemonToolRelayFront
     /** Awaited, when it returns one, before this hello is answered; false turns the client away. */
@@ -168,7 +172,8 @@ export class DaemonClientConnections {
   }
 
   private acceptHello(socket: Socket, hello: HelloMessage, toolRelay: boolean): void {
-    const front = this.options.identity.toolRelayFront
+    const identity = this.options.identity
+    const front = identity.toolRelayFront
     const streamFraming: DaemonStreamFraming =
       hello.role === 'stream' && hello.streamFraming === BINARY_STREAM_FRAMING
         ? BINARY_STREAM_FRAMING
@@ -178,7 +183,6 @@ export class DaemonClientConnections {
       clientId: hello.clientId,
       ...(hello.role === 'stream' ? { streamFraming } : {})
     })
-    const identity = this.options.identity
     const windowsReleasableHostJob = canReleaseHostProcessKillOnCloseJob()
     socket.write(
       encodeNdjson({
@@ -191,12 +195,9 @@ export class DaemonClientConnections {
         ...(identity.launchNonce && identity.startedAtMs
           ? {
               daemonIdentity: {
-                ...(identity.providerSpawn ? { providerSpawn: true } : {}),
-                ...(identity.providerRelay ? { providerRelay: true } : {}),
-                ...(identity.providerRelayKeep ? { providerRelayKeep: true } : {}),
-                ...(identity.providerRelayAcks ? { providerRelayAcks: true } : {}),
-                ...(identity.providerRelayTypedDialogs ? { providerRelayTypedDialogs: true } : {}),
-                ...(identity.providerRelayUnendableCap ? { providerRelayUnendableCap: true } : {}),
+                ...Object.fromEntries(
+                  Object.entries(identity).filter(([, value]) => value === true)
+                ),
                 ...(identity.toolRelayFront ? { toolRelayFront: true } : {}),
                 ...(windowsReleasableHostJob ? { windowsReleasableHostJob: true } : {}),
                 pid: process.pid,
@@ -241,13 +242,12 @@ export class DaemonClientConnections {
 
   private installControlSocket(socket: Socket, clientId: string): void {
     const previous = this.clients.get(clientId)
-    const client: ConnectedDaemonClient = {
+    this.clients.set(clientId, {
       clientId,
       controlSocket: socket,
       streamSocket: null,
       authenticatedPairEstablished: false
-    }
-    this.clients.set(clientId, client)
+    })
     this.setupControlParser(socket, clientId)
     if (!previous) {
       return

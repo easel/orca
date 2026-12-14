@@ -51,6 +51,8 @@ export type CreateOrAttachRequest = {
     oneShotCommand?: string
     /** Start strictly from env without merging daemon ambient env or injecting hook/project vars. */
     isolateEnvironment?: boolean
+    /** Per-launch in-memory desktop capability authorizing oneShotCommand/isolateEnvironment. */
+    oneShotAuthToken?: string
     /** Optional; an old daemon ignores it. */
     startupNotice?: string
     startupCommandDelivery?: StartupCommandDelivery

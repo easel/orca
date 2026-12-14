@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import type { BackgroundTransientFactRelay } from '../transport/stream/daemon-background-transient-facts'
 import type { DaemonClientConnections } from './daemon-client-connections'
@@ -58,6 +59,17 @@ type DaemonTerminalAdmissionOptions = {
   requestEndpointRetirement: () => void
   reevaluateIdleShutdown: () => void
   hostTerminalUsage: () => HostTerminalUsage
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string
+}
+
+function tokensEqualConstantTime(supplied: unknown, expected: string): boolean {
+  if (typeof supplied !== 'string' || supplied.length === 0) {
+    return false
+  }
+  const suppliedBuf = Buffer.from(supplied, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  return suppliedBuf.length === expectedBuf.length && timingSafeEqual(suppliedBuf, expectedBuf)
 }
 
 export class DaemonTerminalAdmission {
@@ -81,6 +93,23 @@ export class DaemonTerminalAdmission {
     }
     const payload = request.payload
     const attachOnly = payload.attachOnly === true
+    const requestsOneShotIsolation =
+      payload.oneShotCommand !== undefined ||
+      payload.isolateEnvironment !== undefined ||
+      payload.oneShotAuthToken !== undefined
+    if (requestsOneShotIsolation) {
+      if (attachOnly) {
+        throw new Error('one_shot_isolation_unauthorized')
+      }
+      if (!this.options.oneShotIsolationAuthToken) {
+        throw new Error('one_shot_isolation_unsupported')
+      }
+      if (
+        !tokensEqualConstantTime(payload.oneShotAuthToken, this.options.oneShotIsolationAuthToken)
+      ) {
+        throw new Error('one_shot_isolation_unauthorized')
+      }
+    }
     if (!attachOnly && this.options.endpoint.hasLostOwnership()) {
       this.options.requestEndpointRetirement()
       throw new Error(DAEMON_ENDPOINT_LOST_MESSAGE)
