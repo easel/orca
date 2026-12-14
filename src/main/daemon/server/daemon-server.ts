@@ -139,6 +139,7 @@ export class DaemonServer {
         this.attachments.detachClientSessions(clientId)
       }
     }
+    const oneShotIsolationAuthToken = options.oneShotIsolationAuthToken?.trim() || undefined
     this.connections = new DaemonClientConnections({
       token,
       protocolVersion,
@@ -149,6 +150,7 @@ export class DaemonServer {
         appVersion: options.appVersion ?? null,
         spawnerExecPath: options.spawnerExecPath ?? null,
         ...(this.providerWork.providerSpawn ? { providerSpawn: true as const } : {}),
+        ...(oneShotIsolationAuthToken ? { oneShotIsolation: true as const } : {}),
         ...relays.identity
       },
       log: this.log,
@@ -204,33 +206,30 @@ export class DaemonServer {
       onShutdownRequested: options.onShutdownRequested ?? (() => {}),
       onParkWithoutExit: options.onParkWithoutExit
     })
-    this.admission = new DaemonTerminalAdmission({
+    const coreDeps = {
       host: this.host,
       connections: this.connections,
-      endpoint: this.endpoint,
       preparations: this.preparations,
       attachments: this.attachments,
       historySeedTransfers: this.historySeedTransfers,
       transientFactRelay: this.transientFactRelay,
       streamDataBatcher: this.streamDataBatcher,
-      log: this.log,
+      log: this.log
+    }
+    this.admission = new DaemonTerminalAdmission({
+      ...coreDeps,
+      endpoint: this.endpoint,
       isAcceptingWork: () => this.lifecycle.isAcceptingWork() && !this.handover.isExporting,
       requestEndpointRetirement: () => this.endpoint.requestRetirementForLoss(),
       reevaluateIdleShutdown: () => this.lifecycle.reevaluateIdleShutdown(),
-      hostTerminalUsage: () => this.automaticWork.gate.hostTerminalUsage()
+      hostTerminalUsage: () => this.automaticWork.gate.hostTerminalUsage(),
+      ...(oneShotIsolationAuthToken ? { oneShotIsolationAuthToken } : {})
     })
     const routerDeps = {
-      host: this.host,
-      connections: this.connections,
+      ...coreDeps,
       lifecycle: this.lifecycle,
       admission: this.admission,
-      preparations: this.preparations,
-      attachments: this.attachments,
-      historySeedTransfers: this.historySeedTransfers,
-      transientFactRelay: this.transientFactRelay,
-      streamDataBatcher: this.streamDataBatcher,
       ptySpawnHealthCheck: options.ptySpawnHealthCheck ?? checkPtySpawnHealth,
-      log: this.log,
       relays: this.relays
     }
     this.requestRouter = createDaemonServerRequestRouter(routerDeps)

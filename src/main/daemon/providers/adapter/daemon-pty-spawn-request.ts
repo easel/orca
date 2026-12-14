@@ -138,6 +138,15 @@ export abstract class DaemonPtySpawnRequest extends DaemonPtyRuntimeState {
     return cached
   }
 
+  private requireOneShotAuthToken(): string {
+    const src = this.oneShotIsolationAuthTokenSource
+    const token = (typeof src === 'function' ? src() : src)?.trim()
+    if (this.client.getDaemonIdentity()?.oneShotIsolation !== true || !token) {
+      throw new Error('one_shot_isolation_unsupported')
+    }
+    return token
+  }
+
   protected async createOrAttachSpawn(
     context: DaemonPtySpawnContext,
     historySeedSegments: readonly string[] | null
@@ -158,6 +167,10 @@ export abstract class DaemonPtySpawnRequest extends DaemonPtyRuntimeState {
       if (opts.signal?.aborted) {
         throw new Error('client_disconnected')
       }
+      const wantsOneShot =
+        !context.attachOnly &&
+        (opts.oneShotCommand !== undefined || opts.isolateEnvironment === true)
+      const oneShotAuthToken = wantsOneShot ? this.requireOneShotAuthToken() : undefined
       const payload = {
         sessionId: context.sessionId,
         cols: context.effectiveCols,
@@ -166,12 +179,11 @@ export abstract class DaemonPtySpawnRequest extends DaemonPtyRuntimeState {
         env: opts.env,
         envToDelete: opts.envToDelete,
         command: context.attachOnly ? undefined : opts.command,
-        ...(!context.attachOnly && opts.oneShotCommand !== undefined
+        ...(wantsOneShot && opts.oneShotCommand !== undefined
           ? { oneShotCommand: opts.oneShotCommand }
           : {}),
-        ...(!context.attachOnly && opts.isolateEnvironment === true
-          ? { isolateEnvironment: true }
-          : {}),
+        ...(wantsOneShot && opts.isolateEnvironment === true ? { isolateEnvironment: true } : {}),
+        ...(oneShotAuthToken ? { oneShotAuthToken } : {}),
         ...(!context.attachOnly && opts.startupNotice ? { startupNotice: opts.startupNotice } : {}),
         startupCommandDelivery: context.attachOnly ? undefined : opts.startupCommandDelivery,
         launchAgent: context.attachOnly ? undefined : opts.launchAgent,
