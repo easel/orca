@@ -50,6 +50,7 @@ import type { DaemonPtyAdapterOptions } from './daemon-pty-adapter-options'
 
 export type PendingDaemonSpawnOperation = {
   exitsBySessionId: Map<string, Omit<DaemonPtyRouterExitEvent, 'id'>[]>
+  oneShotOutputBySessionId?: Map<string, string[]>
   ignoredExitIncarnationIds: Set<string>
   ignoreNextExit: boolean
 }

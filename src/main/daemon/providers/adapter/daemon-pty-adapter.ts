@@ -9,6 +9,7 @@ import {
   supportsDaemonFencedTermination
 } from '../../protocol/daemon-fenced-kill-request'
 import { emitPtyListeners, createPtyExitPayload } from './daemon-pty-listener-emission'
+import { recordPendingOneShotData, recordPendingSpawnExit } from './daemon-spawn-result-identity'
 import type { DaemonPtyRouterExitEvent } from '../../protocol/daemon-pty-router-events'
 import { logWslPaneDiagnostic } from '../wsl/daemon-wsl-diagnostic-log'
 import { classifyWslBridgeExit, WSL_DISTRO_LOSS_EXIT_CODE } from '../wsl/daemon-wsl-bridge-exit'
@@ -146,6 +147,11 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
       }
 
       if (event.event === 'data') {
+        recordPendingOneShotData(
+          this.pendingSpawnOperationsBySessionId.get(event.sessionId),
+          event.sessionId,
+          event.payload.data
+        )
         this.markSessionDirty(event.sessionId)
         emitPtyListeners(this.dataListeners, (listener) =>
           listener({
@@ -202,19 +208,7 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
           ...(this.pendingSpawnOperationsBySessionId.get(event.sessionId) ?? []),
           ...this.pendingClaimSpawnOperations
         ])
-        for (const operation of pendingOperations) {
-          if (operation.ignoreNextExit) {
-            operation.ignoreNextExit = false
-            continue
-          }
-          const exits = operation.exitsBySessionId.get(event.sessionId) ?? []
-          exits.push({
-            code: event.payload.code,
-            ...(event.payload.incarnationId ? { incarnationId: event.payload.incarnationId } : {}),
-            ...(event.payload.cause ? { cause: event.payload.cause } : {})
-          })
-          operation.exitsBySessionId.set(event.sessionId, exits)
-        }
+        recordPendingSpawnExit(pendingOperations, event.sessionId, event.payload)
         const wslDistro = this.wslDistrosBySessionId.get(event.sessionId)
         // Retain raced exits for pending spawns; only this adapter's published incarnation may clear state or notify.
         if (
