@@ -30,6 +30,8 @@ export type PtySubprocessOptions = {
   command?: string
   /** Run a single user-shell command and exit with its status (no interactive wrapper). */
   oneShotCommand?: string
+  /** Start strictly from opts.env without merging daemon process.env or injecting hook vars. */
+  isolateEnvironment?: boolean
   startupCommandDelivery?: StartupCommandDelivery
   launchAgent?: TuiAgent
   shellOverride?: string
@@ -100,6 +102,7 @@ export async function createPtySubprocess(opts: PtySubprocessOptions): Promise<S
         // User-configured shell args can carry a command (`pwsh -Command ...`); never respawn those.
         primaryArgsRespawnSafe:
           !launch.startupCommandDeliveredInShellArgs && !opts.terminalShellArgs?.length,
+        preserveChildExitStatus: opts.oneShotCommand !== undefined,
         onMacosTccSpawnStrategy: opts.onMacosTccSpawnStrategy,
         ...(opts.cancelSignal ? { signal: opts.cancelSignal } : {})
       })

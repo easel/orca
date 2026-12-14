@@ -1,6 +1,9 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { ptySpawn } = vi.hoisted(() => ({ ptySpawn: vi.fn() }))
+const { ptySpawn, wrapMacosTccMock } = vi.hoisted(() => ({
+  ptySpawn: vi.fn(),
+  wrapMacosTccMock: vi.fn((file: string, args: string[]) => ({ file, args }))
+}))
 
 vi.mock('node-pty', () => ({ spawn: ptySpawn }))
 vi.mock('../../windows/windows-pty-job', () => ({ assignHostProcessToKillOnCloseJob: vi.fn() }))
@@ -13,8 +16,8 @@ vi.mock('../process-scopes/terminal-scopes-runtime', () => ({
   })
 }))
 vi.mock('../../providers/shell-launch/macos/tcc-login-shell', () => ({
-  hostReportsChildExitStatus: () => true,
-  wrapShellSpawnForMacosTccAttribution: (file: string, args: string[]) => ({ file, args })
+  hostReportsChildExitStatus: (file: string) => file !== '/usr/bin/login',
+  wrapShellSpawnForMacosTccAttribution: wrapMacosTccMock
 }))
 vi.mock('./conpty-startup-input-reader', () => ({
   spawnConptyWithInputReader: (spawn: () => Promise<unknown>) => spawn()
@@ -47,6 +50,8 @@ describe('spawnNativeDaemonPty on Windows', () => {
     }
     vi.restoreAllMocks()
     ptySpawn.mockReset()
+    wrapMacosTccMock.mockReset()
+    wrapMacosTccMock.mockImplementation((file: string, args: string[]) => ({ file, args }))
   })
 
   it('retries on the system ConPTY when the bundled one cannot launch (#47506)', async () => {
@@ -73,5 +78,78 @@ describe('spawnNativeDaemonPty on Windows', () => {
     })
     expect(spawned.process).toBe(proc)
     expect(ptySpawn.mock.calls.map((call) => call[2].useConptyDll)).toEqual([true, false])
+  })
+})
+
+describe('spawnNativeDaemonPty on macOS', () => {
+  beforeEach(() => {
+    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true })
+    process.env.ORCA_USE_RUST_PTY_HOST = '0'
+  })
+
+  afterEach(() => {
+    Object.defineProperty(process, 'platform', { value: originalPlatform, configurable: true })
+    if (originalUseRustPtyHost === undefined) {
+      delete process.env.ORCA_USE_RUST_PTY_HOST
+    } else {
+      process.env.ORCA_USE_RUST_PTY_HOST = originalUseRustPtyHost
+    }
+    vi.restoreAllMocks()
+    ptySpawn.mockReset()
+    wrapMacosTccMock.mockReset()
+    wrapMacosTccMock.mockImplementation((file: string, args: string[]) => ({ file, args }))
+  })
+
+  it('skips /usr/bin/login wrapping when preserveChildExitStatus is true so one-shot exit codes survive', async () => {
+    const proc = { pid: 2 }
+    ptySpawn.mockReturnValue(proc)
+    wrapMacosTccMock.mockImplementation((file: string, args: string[]) => ({
+      file: '/usr/bin/login',
+      args: [
+        '-flpq',
+        'alice',
+        '/bin/bash',
+        '-c',
+        'exec -l -- "$@"',
+        'orca-tcc-login',
+        file,
+        ...args
+      ]
+    }))
+    const strategy = vi.fn()
+    const { spawnNativeDaemonPty } = await import('./native-pty-spawn')
+
+    const direct = await spawnNativeDaemonPty({
+      shellPath: '/bin/zsh',
+      shellArgs: ['-c', 'exit 42'],
+      spawnCwd: '/tmp',
+      env: { SHELL: '/bin/zsh' },
+      cols: 80,
+      rows: 24,
+      windowsFallbackAttempts: [],
+      preserveChildExitStatus: true,
+      onMacosTccSpawnStrategy: strategy
+    })
+
+    expect(direct.reportsChildExitStatus).toBe(true)
+    expect(wrapMacosTccMock).not.toHaveBeenCalled()
+    expect(ptySpawn).toHaveBeenCalledWith(
+      '/bin/zsh',
+      ['-c', 'exit 42'],
+      expect.objectContaining({ cwd: '/tmp' })
+    )
+    expect(strategy).toHaveBeenCalledWith('direct')
+
+    const wrapped = await spawnNativeDaemonPty({
+      shellPath: '/bin/zsh',
+      shellArgs: ['-l'],
+      spawnCwd: '/tmp',
+      env: { SHELL: '/bin/zsh' },
+      cols: 80,
+      rows: 24,
+      windowsFallbackAttempts: []
+    })
+    expect(wrapped.reportsChildExitStatus).toBe(false)
+    expect(wrapMacosTccMock).toHaveBeenCalledTimes(1)
   })
 })

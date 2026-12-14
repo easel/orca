@@ -173,8 +173,54 @@ function removeInheritedDevAgentHookEndpoint(
   }
 }
 
+function deleteEnvKeys(
+  env: Record<string, string>,
+  keys: readonly string[] | undefined,
+  caseInsensitive: boolean
+): void {
+  if (!keys?.length) {
+    return
+  }
+  if (!caseInsensitive) {
+    for (const key of keys) {
+      delete env[key]
+    }
+    return
+  }
+  const normalized = new Set(keys.map((key) => key.toUpperCase()))
+  for (const key of Object.keys(env)) {
+    if (normalized.has(key.toUpperCase())) {
+      delete env[key]
+    }
+  }
+}
+
 /** A persistent daemon's inherited environment cannot supply ownership for a new pane. */
 export function createDaemonPtyEnvironment(opts: PtySubprocessOptions): Record<string, string> {
+  if (opts.isolateEnvironment) {
+    const env: Record<string, string> = {}
+    for (const [key, value] of Object.entries(opts.env ?? {})) {
+      if (value !== undefined) {
+        env[key] = value
+      }
+    }
+    deleteEnvKeys(env, opts.envToDelete, process.platform === 'win32')
+    stripInheritedAgentSessionEnv(env, { launchEnv: opts.env, envToDelete: opts.envToDelete })
+    stripLegacyTerminalShimEnv(env, process.platform)
+    stripPiProcessOwnerEnv(env)
+    delete env.ELECTRON_RUN_AS_NODE
+    delete env.BUN_BE_BUN
+    removeChromiumDisabledSessionBus(env)
+    for (const key of Object.keys(env)) {
+      if (key.toUpperCase() === 'ORCA_AGENT_HOOK_NODE') {
+        delete env[key]
+      }
+    }
+    env.TERM ??= 'xterm-256color'
+    env.COLORTERM ??= 'truecolor'
+    env.LANG ??= 'en_US.UTF-8'
+    return env
+  }
   const inheritedEnv = stripInheritedBuildModeEnv(process.env)
   restoreManagedDataAccountEnvironment(inheritedEnv)
   removeChromiumCrashpadPipeName(inheritedEnv)
@@ -235,15 +281,18 @@ export function rescrubDaemonPtyEnvironment(
 export function finalizeDaemonPtyEnvironment(
   env: Record<string, string>,
   requestedEnv: Record<string, string> | undefined,
-  envToDelete?: readonly string[]
+  envToDelete?: readonly string[],
+  options?: { isolateEnvironment?: boolean }
 ): void {
   stripInheritedAgentSessionEnv(env, { launchEnv: requestedEnv, envToDelete })
   expandWindowsPathEnvironmentVariables(env)
   collapseWindowsPathEnvKeys(env, requestedEnv)
-  const requestedPath = requestedEnv
-    ? requestedEnv[resolvePathEnvKey(requestedEnv, process.platform)]
-    : undefined
-  promoteAgentTeamsShimPath(env, requestedPath)
+  if (!options?.isolateEnvironment) {
+    const requestedPath = requestedEnv
+      ? requestedEnv[resolvePathEnvKey(requestedEnv, process.platform)]
+      : undefined
+    promoteAgentTeamsShimPath(env, requestedPath)
+  }
   stripLegacyTerminalShimEnv(env, process.platform)
   dropIncoherentCondaActivationEnv(env, process.platform)
   stripPiProcessOwnerEnv(env)
@@ -254,7 +303,7 @@ export function finalizeDaemonPtyEnvironment(
     }
   }
   // A Bun AOT binary cannot run arbitrary .cjs hook scripts; let hook scripts use their Electron/Node path.
-  if (process.platform === 'win32' && !isBunAotExecutable()) {
+  if (!options?.isolateEnvironment && process.platform === 'win32' && !isBunAotExecutable()) {
     env.ORCA_AGENT_HOOK_NODE = process.execPath
   }
 }

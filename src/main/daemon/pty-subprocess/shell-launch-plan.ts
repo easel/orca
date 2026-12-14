@@ -13,10 +13,7 @@ import {
   resolveSafePtyDefaultCwd,
   assertSafeAgentStartupCwd
 } from '../../providers/working-directory/default-cwd'
-import {
-  resolveWindowsPowerShellLaunch,
-  resolveWindowsPowerShellSpawnChain
-} from '../../providers/shell-launch/windows/powershell-executable'
+import { resolveWindowsPowerShellLaunch } from '../../providers/shell-launch/windows/powershell-executable'
 import {
   buildWindowsPowerShellSpawnAttempts,
   type WindowsShellSpawnAttempt
@@ -29,10 +26,6 @@ import {
 import { resolveUnixShellPath } from '../../providers/local-pty/local-pty-executable-spawn'
 import { selectShellStartupFeatures } from '../../pty/shell-startup/shell-startup-features'
 import { parseWslPath } from '../../wsl/filesystem/unc-path-access'
-import { msysDrivePathToWindows } from '../../../shared/file-access/cross-platform-path'
-import { toWindowsWslPath } from '../../../shared/file-access/wsl-paths'
-import { buildWslExecArgs } from '../../../shared/shell/wsl/wsl-login-shell-command'
-import { buildWslPaneCdCommand } from '../../providers/shell-launch/windows/wsl-pane-cd-command'
 import { addTerminalHandleToWslEnv, addWslEnvKeys } from '../../../shared/shell/wsl/wsl-env'
 import {
   recognizeAgentProcessFromCommandLine,
@@ -50,6 +43,7 @@ import {
   resolvePtyShellPath
 } from '../shell-readiness/shell-ready'
 import { resolveWslSessionContext } from './wsl-session-context'
+import { resolveOneShotWindowsLaunch } from './one-shot-windows-launch'
 import { finalizeDaemonPtyEnvironment, rescrubDaemonPtyEnvironment } from './spawn-environment'
 import type { PtySubprocessOptions } from './pty-subprocess'
 
@@ -61,66 +55,6 @@ export type PtyShellLaunchPlan = {
   startupCommandDeliveredInShellArgs: boolean
   windowsFallbackAttempts: WindowsShellSpawnAttempt[]
   startupAgentRecognition: RecognizedAgentProcess | null
-}
-
-function resolveOneShotWindowsLaunch(
-  shellPath: string,
-  spawnCwd: string,
-  wslCtx: ReturnType<typeof resolveWslSessionContext>,
-  oneShotCommand: string,
-  env: Record<string, string>
-) {
-  const nativeCwd = msysDrivePathToWindows(spawnCwd)
-  const base = pathWin32.basename(shellPath).toLowerCase()
-  let shellArgs: string[]
-  let nextCwd = nativeCwd
-  let validationCwd = nativeCwd
-  const windowsFallbackAttempts: WindowsShellSpawnAttempt[] = []
-  if (base === 'wsl.exe') {
-    const wsl = parseWslPath(spawnCwd)
-    const posixDistro =
-      !wsl && spawnCwd.startsWith('/') && wslCtx?.treatPosixCwdAsWsl ? wslCtx.distro : undefined
-    const cd =
-      wsl?.linuxPath ??
-      (posixDistro
-        ? spawnCwd
-        : /^[A-Za-z]:$/.test(nativeCwd)
-          ? `${nativeCwd}\\`
-          : /^[A-Za-z]:[/\\]/.test(nativeCwd)
-            ? nativeCwd
-            : null)
-    nextCwd = resolveSafePtyDefaultCwd()
-    validationCwd = wsl
-      ? spawnCwd
-      : posixDistro
-        ? toWindowsWslPath(spawnCwd, posixDistro)
-        : nativeCwd
-    shellArgs = buildWslExecArgs(wsl?.distro ?? wslCtx?.distro, [
-      'sh',
-      '-lc',
-      `${buildWslPaneCdCommand(cd)}\n${oneShotCommand}`
-    ])
-  } else if (isWindowsGitBashShellPath(shellPath)) {
-    env.CHERE_INVOKING ??= '1'
-    shellArgs = ['-lc', oneShotCommand]
-  } else if (base === 'pwsh.exe' || base === 'powershell.exe') {
-    shellArgs = ['-NoLogo', '-Command', oneShotCommand]
-    for (const c of resolveWindowsPowerShellSpawnChain(shellPath, { env })) {
-      if (['pwsh.exe', 'powershell.exe'].includes(pathWin32.basename(c).toLowerCase())) {
-        windowsFallbackAttempts.push({
-          shellPath: c,
-          shellArgs,
-          effectiveCwd: nativeCwd,
-          validationCwd: nativeCwd,
-          startupCommandDeliveredInShellArgs: true
-        })
-      }
-    }
-    shellPath = windowsFallbackAttempts[0]?.shellPath ?? shellPath
-  } else {
-    shellArgs = ['/C', oneShotCommand]
-  }
-  return { shellPath, shellArgs, spawnCwd: nextCwd, validationCwd, windowsFallbackAttempts }
 }
 
 export function createPtyShellLaunchPlan(
@@ -138,14 +72,15 @@ export function createPtyShellLaunchPlan(
     throw new Error('oneShotCommand cannot be combined with command or launchAgent')
   }
   const hasCommand = Boolean(opts.command)
-  const defaultCwd = resolveSafePtyDefaultCwd()
+  let cachedDefaultCwd: string | undefined
+  const getDefaultCwd = (): string => (cachedDefaultCwd ??= resolveSafePtyDefaultCwd())
   const wsl = resolveWslSessionContext(opts)
   let shellPath = wsl ? 'wsl.exe' : opts.shellOverride || resolvePtyShellPath(env)
   let shellArgs: string[] = []
   let startupCommandDeliveredInShellArgs = false
   let windowsFallbackAttempts: WindowsShellSpawnAttempt[] = []
   const startupAgentRecognition = recognizeAgentProcessFromCommandLine(opts.command)
-  const requestedCwd = opts.cwd || defaultCwd
+  const requestedCwd = opts.cwd || getDefaultCwd()
   if (opts.command && startupAgentRecognition) {
     assertSafeAgentStartupCwd(requestedCwd, opts.command, {
       allowExplicitWindowsDriveRoot: Boolean(opts.cwd?.trim())
@@ -171,10 +106,20 @@ export function createPtyShellLaunchPlan(
         : shellPath
     }
     if (oneShotCommand !== undefined) {
-      const r = resolveOneShotWindowsLaunch(shellPath, spawnCwd, wsl, oneShotCommand, env)
-      finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete)
+      const r = resolveOneShotWindowsLaunch(
+        shellPath,
+        spawnCwd,
+        wsl,
+        oneShotCommand,
+        env,
+        getDefaultCwd
+      )
+      finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete, {
+        isolateEnvironment: opts.isolateEnvironment
+      })
       return { ...r, startupCommandDeliveredInShellArgs: true, startupAgentRecognition }
     }
+    const defaultCwd = getDefaultCwd()
     const applyResolved = (r: WindowsShellLaunchArgs & { shellPath?: string }) =>
       ({ shellPath, shellArgs, spawnCwd, validationCwd, startupCommandDeliveredInShellArgs } = {
         shellPath,
@@ -291,7 +236,9 @@ export function createPtyShellLaunchPlan(
       envToDelete: opts.envToDelete
     })
   }
-  finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete)
+  finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete, {
+    isolateEnvironment: opts.isolateEnvironment
+  })
   return {
     shellPath,
     shellArgs,

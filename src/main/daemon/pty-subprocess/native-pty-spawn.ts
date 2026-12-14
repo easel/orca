@@ -55,6 +55,8 @@ export async function spawnNativeDaemonPty(args: {
   windowsFallbackAttempts: WindowsShellSpawnAttempt[]
   /** The primary shell's argv is Orca's interactive default, so a respawn cannot repeat a command. */
   primaryArgsRespawnSafe?: boolean
+  /** Skip macOS /usr/bin/login wrapping so the child command's exit status is preserved. */
+  preserveChildExitStatus?: boolean
   signal?: AbortSignal
   assertCreateAllowed?: () => void
   onMacosTccSpawnStrategy?: (strategy: 'wrapped' | 'direct') => void
@@ -69,7 +71,9 @@ export async function spawnNativeDaemonPty(args: {
     args.signal?.throwIfAborted()
     args.assertCreateAllowed?.()
     assertWslDistroAllowed(shellPath, shellArgs)
-    const tcc = wrapShellSpawnForMacosTccAttribution(shellPath, shellArgs, args.env)
+    const tcc = args.preserveChildExitStatus
+      ? { file: shellPath, args: shellArgs }
+      : wrapShellSpawnForMacosTccAttribution(shellPath, shellArgs, args.env)
     // Establish the host job before any host launch so Windows hosts inherit kill-on-close membership.
     if (process.platform === 'win32') {
       assignHostProcessToKillOnCloseJob()

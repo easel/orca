@@ -1,3 +1,5 @@
+import { execFileSync } from 'node:child_process'
+import * as nodeOs from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createPtyShellLaunchPlan } from '../../daemon/pty-subprocess/shell-launch-plan'
 import { createDaemonPtyEnvironment } from '../../daemon/pty-subprocess/spawn-environment'
@@ -11,27 +13,53 @@ import {
   type UserBashPtyLaunchRuntime
 } from './user-bash-pty-launch'
 
+vi.mock('node:os', async (importOriginal) => {
+  const actual = await importOriginal<typeof nodeOs>()
+  return {
+    ...actual,
+    homedir: vi.fn(() => actual.homedir())
+  }
+})
+
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.restoreAllMocks()
 })
 
 describe('buildHumanBashEnvironment', () => {
-  it('strips agent tokens, hook endpoints, and Orca overlays while keeping user login env', () => {
+  it('uses an allowlist for human shell vars and drops Orca tokens, OMP/agent overlays, and secrets', () => {
     const env = buildHumanBashEnvironment(
       {
         HOME: '/Users/alice',
         USER: 'alice',
+        LOGNAME: 'alice',
         SHELL: '/bin/zsh',
         PATH: '/usr/local/bin:/usr/bin:/bin',
-        MY_USER_SECRET: 'keep-user-env',
+        LANG: 'en_US.UTF-8',
+        LC_ALL: 'en_US.UTF-8',
+        LC_CTYPE: 'UTF-8',
+        TERM: 'xterm-256color',
+        TMPDIR: '/var/folders/tmp',
+        DISPLAY: ':0',
+        WAYLAND_DISPLAY: 'wayland-0',
+        SSH_AUTH_SOCK: '/tmp/ssh-agent.sock',
+        DBUS_SESSION_BUS_ADDRESS: 'disabled:',
+        MY_USER_SECRET: 'drop-non-allowlisted-secret',
+        GITHUB_TOKEN: 'ghp_secret',
+        PROJECT_RUNTIME_URL: 'https://internal.example',
+        ORCA_GITEA_TOKEN: 'gitea-secret',
         ORCA_AGENT_SESSION_ID: 'agent-1',
         ORCA_AGENT_LAUNCH_TOKEN: 'launch-secret',
         ORCA_AGENT_HOOK_PORT: '43111',
         ORCA_AGENT_HOOK_TOKEN: 'hook-secret',
         ORCA_AGENT_HOOK_ENDPOINT: '/tmp/hook.sock',
+        ORCA_AGENT_HOOK_NODE: '/path/to/node',
         ORCA_BOT_TOOLS_TOKEN: 'bot-secret',
         ORCA_MCP_TOKEN: 'mcp-secret',
+        ORCA_OMP_FRESH_CONFIG: '/tmp/omp-fresh.yml',
+        ORCA_OMP_SOURCE_AGENT_DIR: '/Users/alice/.omp',
+        OMP_AGENT_DIR: '/tmp/orca-omp-overlay',
+        PI_CODING_AGENT_DIR: '/tmp/orca-pi-overlay',
         CODEX_HOME: '/tmp/orca-codex',
         CLAUDE_CONFIG_DIR: '/tmp/orca-claude',
         PI_NO_PTY: '1',
@@ -45,30 +73,50 @@ describe('buildHumanBashEnvironment', () => {
       'darwin'
     )
 
-    expect(env.HOME).toBe('/Users/alice')
-    expect(env.PATH).toBe('/usr/local/bin:/usr/bin:/bin')
-    expect(env.MY_USER_SECRET).toBe('keep-user-env')
-    expect(env.OPENCODE_CONFIG_DIR).toBe('/Users/alice/.config/opencode')
+    expect(env).toEqual({
+      HOME: '/Users/alice',
+      USER: 'alice',
+      LOGNAME: 'alice',
+      SHELL: '/bin/zsh',
+      PATH: '/usr/local/bin:/usr/bin:/bin',
+      LANG: 'en_US.UTF-8',
+      LC_ALL: 'en_US.UTF-8',
+      LC_CTYPE: 'UTF-8',
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      TMPDIR: '/var/folders/tmp',
+      DISPLAY: ':0',
+      WAYLAND_DISPLAY: 'wayland-0',
+      SSH_AUTH_SOCK: '/tmp/ssh-agent.sock'
+    })
+  })
 
-    for (const key of [
-      'ORCA_AGENT_SESSION_ID',
-      'ORCA_AGENT_LAUNCH_TOKEN',
-      'ORCA_AGENT_HOOK_PORT',
-      'ORCA_AGENT_HOOK_TOKEN',
-      'ORCA_AGENT_HOOK_ENDPOINT',
-      'ORCA_BOT_TOOLS_TOKEN',
-      'ORCA_MCP_TOKEN',
-      'CODEX_HOME',
-      'CLAUDE_CONFIG_DIR',
-      'PI_NO_PTY',
-      'CLAUDECODE',
-      'CODEX_THREAD_ID',
-      'ORCA_WORKSPACE_ID',
-      'ORCA_OPENCODE_CONFIG_DIR',
-      'ORCA_OPENCODE_SOURCE_CONFIG_DIR'
-    ]) {
-      expect(env[key]).toBeUndefined()
-    }
+  it('keeps standard Windows system/user shell vars while dropping Orca and secret vars', () => {
+    const env = buildHumanBashEnvironment(
+      {
+        SystemRoot: 'C:\\Windows',
+        ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+        Path: 'C:\\Windows\\System32',
+        USERPROFILE: 'C:\\Users\\alice',
+        APPDATA: 'C:\\Users\\alice\\AppData\\Roaming',
+        ORCA_GITEA_TOKEN: 'gitea-secret',
+        ORCA_AGENT_HOOK_NODE: 'C:\\Orca\\node.exe',
+        OMP_AGENT_DIR: 'C:\\temp\\omp',
+        AWS_SECRET_ACCESS_KEY: 'secret'
+      },
+      'win32'
+    )
+
+    expect(env).toEqual({
+      SystemRoot: 'C:\\Windows',
+      ComSpec: 'C:\\Windows\\System32\\cmd.exe',
+      Path: 'C:\\Windows\\System32',
+      USERPROFILE: 'C:\\Users\\alice',
+      APPDATA: 'C:\\Users\\alice\\AppData\\Roaming',
+      TERM: 'xterm-256color',
+      COLORTERM: 'truecolor',
+      LANG: 'en_US.UTF-8'
+    })
   })
 
   it('includes the required isolation keys in HUMAN_BASH_ENV_KEYS_TO_DELETE', () => {
@@ -150,7 +198,7 @@ describe('one-shot user-shell launch plan', () => {
     expect(plan.startupCommandDeliveredInShellArgs).toBe(true)
   })
 
-  it('uses wsl.exe -d <distro> --exec sh -lc on WSL without shell-ready interop env', () => {
+  it('uses wsl.exe -d <distro> --exec sh -lc and only runs command after a successful cd', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     vi.stubEnv('WSLENV', '')
     const spawn: PtySubprocessOptions = {
@@ -158,18 +206,156 @@ describe('one-shot user-shell launch plan', () => {
       cols: 100,
       rows: 30,
       cwd: '\\\\wsl.localhost\\Ubuntu\\home\\alice\\repo',
-      oneShotCommand: 'echo $HOME'
+      oneShotCommand: 'echo $HOME',
+      isolateEnvironment: true
     }
     const env = createDaemonPtyEnvironment(spawn)
     const plan = createPtyShellLaunchPlan(spawn, env)
 
     expect(plan.shellPath).toBe('wsl.exe')
     expect(plan.shellArgs.slice(0, 5)).toEqual(['-d', 'Ubuntu', '--exec', 'sh', '-lc'])
-    expect(plan.shellArgs[5]).toContain("cd '/home/alice/repo'")
-    expect(plan.shellArgs[5]).toContain('echo $HOME')
+    expect(plan.shellArgs[5]).toBe("cd '/home/alice/repo' && {\necho $HOME\n}")
     expect(env.ORCA_SHELL_FEATURES).toBeUndefined()
     expect(plan.startupCommandDeliveredInShellArgs).toBe(true)
+
+    const drivePlan = createPtyShellLaunchPlan(
+      {
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        cwd: 'C:\\repo',
+        shellOverride: 'wsl.exe',
+        terminalWindowsWslDistro: 'Ubuntu',
+        oneShotCommand: 'rm -rf build',
+        isolateEnvironment: true
+      },
+      createDaemonPtyEnvironment({
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        isolateEnvironment: true
+      })
+    )
+    expect(drivePlan.shellPath).toBe('wsl.exe')
+    expect(drivePlan.shellArgs.slice(0, 5)).toEqual(['-d', 'Ubuntu', '--exec', 'sh', '-lc'])
+    expect(drivePlan.shellArgs[5]).toContain('&& {\nrm -rf build\n}')
+    expect(drivePlan.shellArgs[5]).not.toContain('cd "$HOME"')
+    expect(drivePlan.shellArgs[5]).not.toContain('cd /')
   })
+
+  it.skipIf(process.platform === 'win32')(
+    'aborts the WSL one-shot compound script when cd fails instead of running in fallback dir',
+    () => {
+      vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+      const plan = createPtyShellLaunchPlan(
+        {
+          sessionId: 'pane',
+          cols: 100,
+          rows: 30,
+          cwd: '\\\\wsl.localhost\\Ubuntu\\nonexistent\\orca-wsl-cd-guard-dir',
+          oneShotCommand: 'echo RAN_FIRST\necho RAN_SECOND',
+          isolateEnvironment: true
+        },
+        createDaemonPtyEnvironment({
+          sessionId: 'pane',
+          cols: 100,
+          rows: 30,
+          isolateEnvironment: true
+        })
+      )
+      const script = plan.shellArgs[5]!
+      let stdout = ''
+      let failed = false
+      try {
+        stdout = execFileSync('/bin/sh', ['-c', script], { encoding: 'utf8', stdio: 'pipe' })
+      } catch (err) {
+        failed = true
+        const execErr = err as { stdout?: string }
+        stdout = execErr.stdout ?? ''
+      }
+      expect(failed).toBe(true)
+      expect(stdout).toBe('')
+    }
+  )
+
+  it('allows safe cmd.exe /C one-shot commands and refuses quoted or multiline scripts', () => {
+    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
+    const safePlan = createPtyShellLaunchPlan(
+      {
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        cwd: 'C:\\repo',
+        shellOverride: 'C:\\Windows\\System32\\cmd.exe',
+        oneShotCommand: 'git status && echo done',
+        isolateEnvironment: true
+      },
+      createDaemonPtyEnvironment({
+        sessionId: 'pane',
+        cols: 100,
+        rows: 30,
+        isolateEnvironment: true
+      })
+    )
+    expect(safePlan.shellArgs).toEqual(['/C', 'git status && echo done'])
+
+    for (const unsafeCommand of [
+      'echo "quoted text"',
+      'echo line1\necho line2',
+      'echo line1\recho line2',
+      'dir C:\\'
+    ]) {
+      expect(() =>
+        createPtyShellLaunchPlan(
+          {
+            sessionId: 'pane',
+            cols: 100,
+            rows: 30,
+            cwd: 'C:\\repo',
+            shellOverride: 'C:\\Windows\\System32\\cmd.exe',
+            oneShotCommand: unsafeCommand,
+            isolateEnvironment: true
+          },
+          {}
+        )
+      ).toThrow(/cmd\.exe one-shot commands do not support/)
+    }
+  })
+
+  it.skipIf(process.platform === 'win32')(
+    'resolves home lazily so existing Unix launches with an explicit valid cwd stay unchanged',
+    () => {
+      vi.stubEnv('HOME', '/')
+      vi.mocked(nodeOs.homedir).mockReturnValue('/')
+      vi.spyOn(console, 'error').mockImplementation(() => {})
+
+      const existingLaunch = createPtyShellLaunchPlan(
+        {
+          sessionId: 'pane',
+          cols: 80,
+          rows: 24,
+          cwd: '/tmp',
+          shellOverride: '/bin/sh'
+        },
+        { SHELL: '/bin/sh' }
+      )
+      expect(existingLaunch.spawnCwd).toBe('/tmp')
+      expect(existingLaunch.validationCwd).toBe('/tmp')
+      expect(existingLaunch.shellPath).toBe('/bin/sh')
+
+      expect(() =>
+        createPtyShellLaunchPlan(
+          {
+            sessionId: 'pane',
+            cols: 80,
+            rows: 24,
+            shellOverride: '/bin/sh'
+          },
+          { SHELL: '/bin/sh' }
+        )
+      ).toThrow('No safe default working directory')
+    }
+  )
 
   it('rejects empty oneShotCommand or combining oneShotCommand with interactive command', () => {
     expect(() =>
@@ -252,6 +438,7 @@ describe('launchUserBashPty', () => {
           surfaceOwner: false,
           cwd: '/tmp/task-root',
           oneShotCommand: 'npm test',
+          isolateEnvironment: true,
           initialSize: { cols: 100, rows: 28 },
           envToDelete: [...HUMAN_BASH_ENV_KEYS_TO_DELETE]
         })
