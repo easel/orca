@@ -34,4 +34,7 @@ export type RuntimeTerminalCreate = TerminalLaunchResult & {
   startupCwdFallback?: StartupCwdFallback
   /** Host-internal saved-folder decision; excluded by RPC result projection. */
   savedStartupCwd?: string
+  /** One-shot command exited before spawn reply; carries its observed exit status. */
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
 }

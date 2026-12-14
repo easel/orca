@@ -15,6 +15,7 @@ import { getLocalPtyProvider, setLocalPtyProvider } from '../../ipc/pty/provider
 import { createRuntimePtySpawnState } from '../../ipc/pty/runtime/spawn-state'
 import { prepareRuntimePtySpawn } from '../../ipc/pty/runtime/spawn-preflight'
 import { buildRuntimePtySpawnOptions } from '../../ipc/pty/runtime/spawn-options'
+import { spawnPtyFromRuntimeController } from '../../ipc/pty/runtime/spawn'
 import { makeRuntimePtySpawnTestDeps } from '../../ipc/pty/runtime/spawn-preflight-test-deps-fixture'
 import { createPtyIpcSpawnState } from '../../ipc/pty/ipc/spawn-state'
 import { buildPtyIpcSpawnOptions } from '../../ipc/pty/ipc/spawn-options'
@@ -33,9 +34,9 @@ import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment
 
 type SpawnSubprocessOpts = Parameters<TerminalHostOptions['spawnSubprocess']>[0]
 
-function createMockSubprocess(): SubprocessHandle {
+function createMockSubprocess(immediateExit?: { output?: string; code: number }): SubprocessHandle {
   let notifyExit: ((code: number) => void) | null = null
-  const exit = (): void => notifyExit?.(0)
+  const exit = (): void => notifyExit?.(immediateExit?.code ?? 0)
   return {
     pid: 44556,
     getForegroundProcess: () => null,
@@ -45,9 +46,16 @@ function createMockSubprocess(): SubprocessHandle {
     terminateOwnedTree: () => 'unavailable' as const,
     forceKill: exit,
     signal() {},
-    onData() {},
+    onData(callback) {
+      if (immediateExit?.output) {
+        callback(immediateExit.output)
+      }
+    },
     onExit(callback) {
       notifyExit = callback
+      if (immediateExit) {
+        callback(immediateExit.code)
+      }
     },
     dispose() {}
   }
@@ -365,6 +373,66 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     await expect(prepareRuntimePtySpawn(degradedCtx)).rejects.toThrow(
       'one_shot_isolation_requires_daemon'
     )
+  })
+
+  it('settles an immediately-exiting one-shot through the real runtime controller with its exit code', async () => {
+    const fastDir = mkdtempSync(join(tmpdir(), 'user-bash-fast-exit-'))
+    const fastSocketPath = getDaemonSocketPath(fastDir)
+    const fastTokenPath = join(fastDir, 'fast.token')
+    const fastServer = new DaemonServer({
+      socketPath: fastSocketPath,
+      tokenPath: fastTokenPath,
+      oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY,
+      spawnSubprocess: () => createMockSubprocess({ output: 'fast-out\r\n', code: 7 }),
+      hostTerminalLedgerDir: join(fastDir, 'terminals')
+    })
+    const fastAdapter = new DaemonPtyAdapter({
+      socketPath: fastSocketPath,
+      tokenPath: fastTokenPath,
+      oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY
+    })
+    try {
+      await fastServer.start()
+      setLocalPtyProvider(fastAdapter)
+      const fixture = await setupMainOwnedWorkspace()
+      const { runtime } = fixture
+      const deps = {
+        ...makeRuntimePtySpawnTestDeps(),
+        runtime: runtime as never,
+        store: (runtime as unknown as { store: unknown }).store as never
+      }
+      // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: createTerminal exercises only spawn/write/kill/getForegroundProcess.
+      runtime.setPtyController({
+        spawn: (args: Parameters<typeof spawnPtyFromRuntimeController>[1]) =>
+          spawnPtyFromRuntimeController(deps, args),
+        write: () => true,
+        kill: () => true,
+        getForegroundProcess: async () => null
+      } as never)
+      vi.spyOn(runtime, 'resolveTerminalWorkspaceLaunchScope').mockResolvedValue({
+        id: WORKTREE_ID,
+        path: fastDir,
+        connectionId: null,
+        repo: null,
+        folderWorkspace: null
+      })
+
+      const created = await runtime.createTerminal(`id:${WORKTREE_ID}`, {
+        surfaceOwner: false,
+        cwd: fastDir,
+        env: { PATH: '/usr/bin:/bin', HOME: '/tmp/human-home' },
+        oneShotCommand: 'exit 7',
+        isolateEnvironment: true
+      })
+
+      expect(created.ptyId).toBeTruthy()
+      expect(created.exitedBeforeSpawnReply).toBe(true)
+      expect(created.exitCode).toBe(7)
+    } finally {
+      fastAdapter.dispose()
+      await fastServer.shutdown()
+      rmSync(fastDir, { recursive: true, force: true })
+    }
   })
 })
 

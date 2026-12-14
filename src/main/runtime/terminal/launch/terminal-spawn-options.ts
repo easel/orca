@@ -1,3 +1,4 @@
+import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../../shared/agent-launch/startup/setup-agent-sequencing'
 import type { TerminalWorkspaceLaunchScope } from '../../orchestration/terminal-authority/structured-sessions/runtime-legacy-worker-terminal-recovery-types'
 import type { TerminalCreateOptions } from './terminal-create-options'
 import type { SpawnIntent } from '../../../../shared/terminal/pty/admission/spawn-admission-contract'
@@ -34,6 +35,38 @@ function callerSpawnScope(
     ...(opts.refuseSleptWorktree ? { refuseSleptWorktree: true } : {}),
     ...(opts.spawnIntent ? { spawnIntent: opts.spawnIntent } : {}),
     ...(opts.wslUserAct ? { wslUserAct: true } : {})
+  }
+}
+
+export function resolveFreshSpawnEnv(args: {
+  isolateEnvironment: boolean
+  baseEnv: Record<string, string>
+  sequencedStartupCommand: string | undefined
+  agentTeamsEnv: Record<string, string> | undefined
+  buildWorkspaceEnv: (
+    baseEnv: Record<string, string>,
+    agentTeamsEnv?: Record<string, string>
+  ) => Record<string, string>
+}): Record<string, string> {
+  if (args.isolateEnvironment) {
+    return args.baseEnv
+  }
+  const env = args.sequencedStartupCommand
+    ? { ...args.baseEnv, [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: args.sequencedStartupCommand }
+    : args.baseEnv
+  return args.buildWorkspaceEnv(env, args.agentTeamsEnv)
+}
+
+export function oneShotEarlyExitFields(
+  launchOpts: Pick<TerminalCreateOptions, 'oneShotCommand'>,
+  result: { exitedBeforeSpawnReply?: true; exitCode?: number }
+): { exitedBeforeSpawnReply?: true; exitCode?: number } {
+  if (launchOpts.oneShotCommand === undefined || result.exitedBeforeSpawnReply !== true) {
+    return {}
+  }
+  return {
+    exitedBeforeSpawnReply: true as const,
+    ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {})
   }
 }
 

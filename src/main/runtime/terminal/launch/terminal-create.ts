@@ -24,9 +24,8 @@ import {
 } from '../identity/runtime-terminal-pane-identity'
 import { randomUUID } from 'node:crypto'
 import type { RuntimePtyController } from '../lifecycle/runtime-pty-controller-contract'
-import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../../shared/agent-launch/startup/setup-agent-sequencing'
 import { mergeTerminalEnvDeletionKeys } from './runtime-agent-launch-resolution'
-import { assertTerminalCreateSelector, terminalSpawnOptions } from './terminal-spawn-options'
+import * as terminalSpawnHelpers from './terminal-spawn-options'
 import { createDesktopTerminal } from './orca-runtime-create-terminal-desktop'
 import { terminalCreateTeamAllocation } from './terminal-create-team-allocation'
 import { createIdempotentCallback } from './pty-spawn-commit-callback'
@@ -45,7 +44,7 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
     // Internal creation evidence; RPC and preload callers never supply it.
     ...evidence: TerminalWorkspaceCreationEvidence
   ): Promise<RuntimeTerminalCreate> {
-    assertTerminalCreateSelector(selector, opts)
+    terminalSpawnHelpers.assertTerminalCreateSelector(selector, opts)
     const launcherSpawnArgs = admitPairedCreateColors(
       opts.terminalColorQueryReplies,
       opts.terminalViewAttributes
@@ -125,18 +124,14 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
         const agentTeamsPlan = agentTeams?.plan ?? null
         const sequencedStartupCommand = agentTeams?.sequencedStartupCommand
         effectiveLaunchConfig = agentTeams?.effectiveLaunchConfig ?? launchOpts.launchConfig
-        const env = isolateEnvironment
-          ? baseEnv
-          : this.buildTerminalWorkspaceEnv(
-              workspace,
-              sequencedStartupCommand
-                ? {
-                    ...baseEnv,
-                    [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: sequencedStartupCommand
-                  }
-                : baseEnv,
-              agentTeamsPlan?.env
-            )
+        const env = terminalSpawnHelpers.resolveFreshSpawnEnv({
+          isolateEnvironment,
+          baseEnv,
+          sequencedStartupCommand,
+          agentTeamsEnv: agentTeamsPlan?.env,
+          buildWorkspaceEnv: (nextEnv, teamsEnv) =>
+            this.buildTerminalWorkspaceEnv(workspace, nextEnv, teamsEnv)
+        })
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
@@ -159,7 +154,7 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
               agentTeamsPlan?.envToDelete
             ),
             worktreeId: list,
-            ...terminalSpawnOptions({
+            ...terminalSpawnHelpers.terminalSpawnOptions({
               launchOpts,
               workspace,
               preAllocatedHandle,
@@ -220,21 +215,25 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
           ;({ terminalHandle: preAllocatedHandle, tabId, leafId } = launch.surface)
           paneKey = dependenciesOwner1.makePaneKey(tabId, leafId)
         }
-        this.assertCreatedPtyRegistrationAllowed(result)
-        // Provider reattachment still needs this runtime's handle and workspace binding.
-        if (!result.stablePaneOwner) {
-          this.registerPreAllocatedHandleForPty(result.id, preAllocatedHandle)
-          if (result.wslDistro) {
-            this.preparePtyExecutionContext(result.id, result.wslDistro)
+        const oneShotExit = terminalSpawnHelpers.oneShotEarlyExitFields(launchOpts, result)
+        if (!oneShotExit.exitedBeforeSpawnReply) {
+          this.assertCreatedPtyRegistrationAllowed(result)
+          if (!result.stablePaneOwner) {
+            this.registerPreAllocatedHandleForPty(result.id, preAllocatedHandle)
+            if (result.wslDistro) {
+              this.preparePtyExecutionContext(result.id, result.wslDistro)
+            }
+            this.registerPty(result.id, list, workspace.connectionId, {
+              tabId,
+              leafId,
+              terminalHandle: preAllocatedHandle,
+              ...(result.incarnationId ? { incarnationId: result.incarnationId } : {})
+            })
           }
-          this.registerPty(result.id, list, workspace.connectionId, {
-            tabId,
-            leafId,
-            terminalHandle: preAllocatedHandle,
-            ...(result.incarnationId ? { incarnationId: result.incarnationId } : {})
-          })
         }
-        const pty = this.getOrCreatePtyWorktreeRecord(result.id)
+        const pty = oneShotExit.exitedBeforeSpawnReply
+          ? null
+          : this.getOrCreatePtyWorktreeRecord(result.id)
         if (pty) {
           pty.runtimeSessionOwned = true
           const id = this.terminalIdentity
@@ -295,6 +294,7 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
           title: launch.effectiveTitle?.trim() || pty?.title || null,
           surface,
           ...(result.startupCwdFallback ? { startupCwdFallback: result.startupCwdFallback } : {}),
+          ...oneShotExit,
           ...(warning ? { warning } : {})
         }
         return this.deliverTerminalStartupFollowup(terminal, launchOpts, launch.adoptedStablePane)
