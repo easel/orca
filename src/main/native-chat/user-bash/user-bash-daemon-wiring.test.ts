@@ -31,6 +31,8 @@ import { TERMINAL_LIFECYCLE_METHODS } from '../../runtime/rpc/methods/terminal/t
 import { TerminalCreateParams } from '../../../shared/rpc-contract/terminal/terminal-unary-params'
 import { TERMINAL_HANDLERS } from '../../../cli/terminals/terminal'
 import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
+import { HeadlessEmulator } from '../../daemon/emulation/headless-emulator'
+import { launchUserBashPty } from './user-bash-pty-launch'
 
 type SpawnSubprocessOpts = Parameters<TerminalHostOptions['spawnSubprocess']>[0]
 
@@ -58,6 +60,40 @@ function createMockSubprocess(immediateExit?: { output?: string; code: number })
       }
     },
     dispose() {}
+  }
+}
+
+function createDeferredMockSubprocess(): {
+  subprocess: SubprocessHandle
+  emitData: (data: string) => void
+  emitExit: (code: number) => void
+} {
+  let onDataCb: ((data: string) => void) | null = null
+  let onExitCb: ((code: number) => void) | null = null
+  return {
+    subprocess: {
+      pid: 44557,
+      getForegroundProcess: () => null,
+      write() {},
+      resize() {},
+      kill() {
+        onExitCb?.(0)
+      },
+      terminateOwnedTree: () => 'unavailable' as const,
+      forceKill() {
+        onExitCb?.(0)
+      },
+      signal() {},
+      onData(callback) {
+        onDataCb = callback
+      },
+      onExit(callback) {
+        onExitCb = callback
+      },
+      dispose() {}
+    },
+    emitData: (data) => onDataCb?.(data),
+    emitExit: (code) => onExitCb?.(code)
   }
 }
 
@@ -107,6 +143,7 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
   })
 
   afterEach(async () => {
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
     setLocalPtyProvider(previousProvider)
     adapter.dispose()
@@ -375,7 +412,14 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
     )
   })
 
-  it('settles an immediately-exiting one-shot through the real runtime controller with its exit code', async () => {
+  async function withFastExitDaemonRuntime(
+    spawnSubprocess: TerminalHostOptions['spawnSubprocess'],
+    run: (ctx: {
+      fastDir: string
+      runtime: Awaited<ReturnType<typeof setupMainOwnedWorkspace>>['runtime']
+      adapter: DaemonPtyAdapter
+    }) => Promise<void>
+  ): Promise<void> {
     const fastDir = mkdtempSync(join(tmpdir(), 'user-bash-fast-exit-'))
     const fastSocketPath = getDaemonSocketPath(fastDir)
     const fastTokenPath = join(fastDir, 'fast.token')
@@ -383,7 +427,7 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
       socketPath: fastSocketPath,
       tokenPath: fastTokenPath,
       oneShotIsolationAuthToken: TEST_ONE_SHOT_CAPABILITY,
-      spawnSubprocess: () => createMockSubprocess({ output: 'fast-out\r\n', code: 7 }),
+      spawnSubprocess,
       hostTerminalLedgerDir: join(fastDir, 'terminals')
     })
     const fastAdapter = new DaemonPtyAdapter({
@@ -416,23 +460,164 @@ describe.skipIf(process.platform === 'win32')('user-bash daemon spawn wiring', (
         repo: null,
         folderWorkspace: null
       })
-
-      const created = await runtime.createTerminal(`id:${WORKTREE_ID}`, {
-        surfaceOwner: false,
-        cwd: fastDir,
-        env: { PATH: '/usr/bin:/bin', HOME: '/tmp/human-home' },
-        oneShotCommand: 'exit 7',
-        isolateEnvironment: true
-      })
-
-      expect(created.ptyId).toBeTruthy()
-      expect(created.exitedBeforeSpawnReply).toBe(true)
-      expect(created.exitCode).toBe(7)
+      await run({ fastDir, runtime, adapter: fastAdapter })
     } finally {
       fastAdapter.dispose()
       await fastServer.shutdown()
       rmSync(fastDir, { recursive: true, force: true })
     }
+  }
+
+  it('settles an immediately-exiting one-shot through launchUserBashPty with exit code and fenced snapshot', async () => {
+    vi.stubEnv('SHELL', '/bin/sh')
+    // Force async @xterm/headless parsing so missing the emulator write fence drops queued output.
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: spy forces async terminal.write path to prove write fencing.
+    vi.spyOn(
+      HeadlessEmulator.prototype as unknown as { tryWriteSync: () => boolean },
+      'tryWriteSync'
+    ).mockReturnValue(false)
+
+    await withFastExitDaemonRuntime(
+      () =>
+        createMockSubprocess({
+          output: 'alpha-line\r\nbeta-line\r\ngamma-line\r\n',
+          code: 7
+        }),
+      async ({ runtime }) => {
+        const launched = await launchUserBashPty(runtime, {
+          workspaceId: WORKTREE_ID,
+          command: 'printf "alpha\\nbeta\\ngamma\\n" && exit 7'
+        })
+
+        expect(launched.status).toBe('completed')
+        if (launched.status !== 'completed') {
+          throw new Error('Expected completed one-shot launch')
+        }
+        expect(launched.ptyId).toBeTruthy()
+        expect(launched.exitedBeforeSpawnReply).toBe(true)
+        expect(launched.exitCode).toBe(7)
+        expect(launched.snapshot).toContain('alpha-line')
+        expect(launched.snapshot).toContain('beta-line')
+        expect(launched.snapshot).toContain('gamma-line')
+      }
+    )
+  })
+
+  it('keeps the daemon snapshot when an exit event wins the race against the spawn reply', async () => {
+    vi.stubEnv('SHELL', '/bin/sh')
+    await withFastExitDaemonRuntime(
+      () =>
+        createMockSubprocess({
+          output: 'race-snap-1\r\nrace-snap-2\r\n',
+          code: 7
+        }),
+      async ({ runtime, adapter }) => {
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test injects a raced exit frame on DaemonClient before finishSpawn runs.
+        const client = (
+          adapter as unknown as {
+            client: {
+              request: (type: string, payload: unknown, ...rest: unknown[]) => Promise<unknown>
+              eventListeners: {
+                each: (visit: (listener: (event: unknown) => void) => void) => void
+              }
+            }
+          }
+        ).client
+        const origRequest = client.request.bind(client)
+        vi.spyOn(client, 'request').mockImplementation(
+          async (type: string, payload: unknown, ...rest: unknown[]) => {
+            const reply = (await origRequest(type, payload, ...rest)) as {
+              incarnationId?: string
+              snapshot?: unknown
+            }
+            if (type === 'createOrAttach') {
+              expect(reply.snapshot).toBeTruthy()
+              // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: createOrAttach payload includes sessionId.
+              const sessionId = (payload as { sessionId: string }).sessionId
+              const exitEvent = {
+                type: 'event',
+                event: 'exit',
+                sessionId,
+                payload: { code: 7, incarnationId: reply.incarnationId }
+              }
+              client.eventListeners.each((listener) => listener(exitEvent))
+            }
+            return reply
+          }
+        )
+
+        const launched = await launchUserBashPty(runtime, {
+          workspaceId: WORKTREE_ID,
+          command: 'printf "race-snap-1\\nrace-snap-2\\n" && exit 7'
+        })
+
+        expect(launched.status).toBe('completed')
+        if (launched.status !== 'completed') {
+          throw new Error('Expected completed one-shot launch')
+        }
+        expect(launched.exitedBeforeSpawnReply).toBe(true)
+        expect(launched.exitCode).toBe(7)
+        expect(launched.snapshot).toContain('race-snap-1')
+        expect(launched.snapshot).toContain('race-snap-2')
+      }
+    )
+  })
+
+  it('keeps pre-exit streamed output when a live-at-attach one-shot exits over the stream before spawn reply resolves', async () => {
+    vi.stubEnv('SHELL', '/bin/sh')
+    const deferred = createDeferredMockSubprocess()
+    await withFastExitDaemonRuntime(
+      () => deferred.subprocess,
+      async ({ runtime, adapter }) => {
+        let resolveExitSeen!: () => void
+        const exitSeen = new Promise<void>((resolve) => {
+          resolveExitSeen = resolve
+        })
+        const unsubExit = adapter.onExit((event) => {
+          if (event.code === 9) {
+            resolveExitSeen()
+          }
+        })
+        // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: test holds createOrAttach reply until stream data+exit arrive from daemon.
+        const client = (
+          adapter as unknown as {
+            client: {
+              request: (type: string, payload: unknown, ...rest: unknown[]) => Promise<unknown>
+            }
+          }
+        ).client
+        const origRequest = client.request.bind(client)
+        vi.spyOn(client, 'request').mockImplementation(
+          async (type: string, payload: unknown, ...rest: unknown[]) => {
+            const reply = (await origRequest(type, payload, ...rest)) as { snapshot: unknown }
+            if (type === 'createOrAttach') {
+              expect(reply.snapshot).toBeNull()
+              deferred.emitData('stream-line-1\r\nstream-line-2\r\n')
+              deferred.emitExit(9)
+              await exitSeen
+            }
+            return reply
+          }
+        )
+        try {
+          const launched = await launchUserBashPty(runtime, {
+            workspaceId: WORKTREE_ID,
+            command: 'printf "stream-line-1\\nstream-line-2\\n" && exit 9'
+          })
+
+          expect(launched.status).toBe('completed')
+          if (launched.status !== 'completed') {
+            throw new Error('Expected completed one-shot launch')
+          }
+          expect(launched.exitedBeforeSpawnReply).toBe(true)
+          expect(launched.exitCode).toBe(9)
+          expect(launched.snapshot).toContain('stream-line-1')
+          expect(launched.snapshot).toContain('stream-line-2')
+        } finally {
+          unsubExit()
+        }
+      }
+    )
   })
 })
 

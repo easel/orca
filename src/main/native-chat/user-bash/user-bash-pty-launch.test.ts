@@ -528,7 +528,8 @@ describe('launchUserBashPty', () => {
         ptyId: 'pty-123',
         handle: 'handle-456',
         cwd: '/tmp/task-root',
-        shell: '/bin/sh'
+        shell: '/bin/sh',
+        status: 'running'
       })
       expect(createTerminal).toHaveBeenCalledWith(
         'id:ws-1',
@@ -544,6 +545,50 @@ describe('launchUserBashPty', () => {
       const passedOpts = createTerminal.mock.calls[0]?.[1]
       expect(passedOpts?.env?.ORCA_AGENT_LAUNCH_TOKEN).toBeUndefined()
       expect(passedOpts?.env?.ORCA_AGENT_HOOK_TOKEN).toBeUndefined()
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
+    'returns completed status, exit code, and snapshot when an early-exited one-shot finishes before reply',
+    async () => {
+      vi.stubEnv('SHELL', '/bin/sh')
+      const createTerminal = vi.fn().mockResolvedValue({
+        ptyId: 'pty-fast',
+        handle: 'handle-fast',
+        exitedBeforeSpawnReply: true,
+        exitCode: 12,
+        snapshot: 'line-1\r\nline-2\r\n',
+        snapshotCols: 80,
+        snapshotRows: 24,
+        isAlternateScreen: false
+      })
+      const runtime: UserBashPtyLaunchRuntime = {
+        resolveTerminalWorkspaceLaunchScope: vi.fn().mockResolvedValue({
+          id: 'ws-1',
+          path: '/tmp/plain',
+          connectionId: null
+        }),
+        createTerminal
+      }
+
+      const launched = await launchUserBashPty(runtime, {
+        workspaceId: 'ws-1',
+        command: 'echo hi && exit 12'
+      })
+
+      expect(launched).toEqual({
+        ptyId: 'pty-fast',
+        handle: 'handle-fast',
+        cwd: '/tmp/plain',
+        shell: '/bin/sh',
+        status: 'completed',
+        exitedBeforeSpawnReply: true,
+        exitCode: 12,
+        snapshot: 'line-1\r\nline-2\r\n',
+        snapshotCols: 80,
+        snapshotRows: 24,
+        isAlternateScreen: false
+      })
     }
   )
 })

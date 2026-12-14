@@ -59,14 +59,34 @@ export function resolveFreshSpawnEnv(args: {
 
 export function oneShotEarlyExitFields(
   launchOpts: Pick<TerminalCreateOptions, 'oneShotCommand'>,
-  result: { exitedBeforeSpawnReply?: true; exitCode?: number }
-): { exitedBeforeSpawnReply?: true; exitCode?: number } {
+  result: {
+    exitedBeforeSpawnReply?: true
+    exitCode?: number
+    snapshot?: string
+    snapshotCols?: number
+    snapshotRows?: number
+    isAlternateScreen?: boolean
+  }
+): {
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
+  snapshot?: string
+  snapshotCols?: number
+  snapshotRows?: number
+  isAlternateScreen?: boolean
+} {
   if (launchOpts.oneShotCommand === undefined || result.exitedBeforeSpawnReply !== true) {
     return {}
   }
   return {
     exitedBeforeSpawnReply: true as const,
-    ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {})
+    ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+    ...(result.snapshot !== undefined ? { snapshot: result.snapshot } : {}),
+    ...(result.snapshotCols !== undefined ? { snapshotCols: result.snapshotCols } : {}),
+    ...(result.snapshotRows !== undefined ? { snapshotRows: result.snapshotRows } : {}),
+    ...(result.isAlternateScreen !== undefined
+      ? { isAlternateScreen: result.isAlternateScreen }
+      : {})
   }
 }
 

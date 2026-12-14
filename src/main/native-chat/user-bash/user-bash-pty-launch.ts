@@ -65,48 +65,26 @@ export const HUMAN_BASH_ENV_KEYS_TO_DELETE: readonly string[] = [
   ORCA_AGENT_SESSION_ID_ENV,
   ORCA_AGENT_SESSION_SPAWN_TOKEN_ENV,
   ORCA_AGENT_SESSION_TOOL_TOKEN_ENV,
-  'ORCA_AGENT_LAUNCH_TOKEN',
   ORCA_SCRUB_SAFE_LAUNCH_ENV,
   ORCA_SCRUB_SAFE_PANE_ENV,
   BOT_TOOLS_TOKEN_ENV,
   MCP_TOKEN_ENV,
-  'ORCA_AGENT_HOOK_PORT',
-  'ORCA_AGENT_HOOK_TOKEN',
-  'ORCA_AGENT_HOOK_ENV',
-  'ORCA_AGENT_HOOK_VERSION',
-  'ORCA_AGENT_HOOK_TRANSPORT',
-  'ORCA_AGENT_HOOK_ENDPOINT',
-  'ORCA_AGENT_HOOK_NODE',
-  'ORCA_AGENT_HOOK_OPENCODE_TUI',
-  'ORCA_AGENT_HOOKS_DISABLED',
-  'ORCA_AGENT_TEAMS_TEAM_ID',
-  'ORCA_AGENT_TEAMS_SHIM_BIN',
-  'ORCA_AGENT_TEAMS_SHIM_DIR',
   ORCA_STRUCTURED_SESSION_ENV,
-  'ORCA_TERMINAL_HANDLE',
-  'ORCA_PANE_KEY',
-  'ORCA_TAB_ID',
-  'ORCA_WORKTREE_ID',
-  'ORCA_WORKSPACE_ID',
-  'ORCA_PROJECT_GROUP_ID',
-  'ORCA_WORKSPACE_ROOT',
-  'CODEX_HOME',
-  'ORCA_CODEX_HOME',
-  'ORCA_CODEX_LAUNCH_PREFLIGHT',
-  'CLAUDE_CONFIG_DIR',
   CLAUDE_PROFILE_POINTER_ENV,
   CLAUDE_INJECTED_CONFIG_DIR_ENV,
-  'ORCA_OPENCODE_CONFIG_DIR',
-  'ORCA_OPENCODE_SOURCE_CONFIG_DIR',
-  'PI_NO_PTY',
-  'ORCA_PI_SOURCE_AGENT_DIR',
-  'ORCA_PI_PREFILL',
-  'ORCA_SHELL_FEATURES',
-  'ORCA_HISTFILE',
-  'ELECTRON_RUN_AS_NODE',
-  'BUN_BE_BUN',
   ...PARENT_AGENT_SESSION_STAMP_ENV_KEYS,
-  ...ORCAD_SERVER_LAUNCH_ENV_KEYS
+  ...ORCAD_SERVER_LAUNCH_ENV_KEYS,
+  ...(
+    'ORCA_AGENT_LAUNCH_TOKEN ORCA_AGENT_HOOK_PORT ORCA_AGENT_HOOK_TOKEN ORCA_AGENT_HOOK_ENV ' +
+    'ORCA_AGENT_HOOK_VERSION ORCA_AGENT_HOOK_TRANSPORT ORCA_AGENT_HOOK_ENDPOINT ' +
+    'ORCA_AGENT_HOOK_NODE ORCA_AGENT_HOOK_OPENCODE_TUI ORCA_AGENT_HOOKS_DISABLED ' +
+    'ORCA_AGENT_TEAMS_TEAM_ID ORCA_AGENT_TEAMS_SHIM_BIN ORCA_AGENT_TEAMS_SHIM_DIR ' +
+    'ORCA_TERMINAL_HANDLE ORCA_PANE_KEY ORCA_TAB_ID ORCA_WORKTREE_ID ORCA_WORKSPACE_ID ' +
+    'ORCA_PROJECT_GROUP_ID ORCA_WORKSPACE_ROOT CODEX_HOME ORCA_CODEX_HOME ' +
+    'ORCA_CODEX_LAUNCH_PREFLIGHT CLAUDE_CONFIG_DIR ORCA_OPENCODE_CONFIG_DIR ' +
+    'ORCA_OPENCODE_SOURCE_CONFIG_DIR PI_NO_PTY ORCA_PI_SOURCE_AGENT_DIR ORCA_PI_PREFILL ' +
+    'ORCA_SHELL_FEATURES ORCA_HISTFILE ELECTRON_RUN_AS_NODE BUN_BE_BUN'
+  ).split(' ')
 ]
 
 export type UserBashWorkspaceScope = {
@@ -125,7 +103,7 @@ export type UserBashPtyLaunchRuntime = {
   createTerminal: (
     selector: string,
     opts: TerminalCreateOptions
-  ) => Promise<Pick<RuntimeTerminalCreate, 'ptyId' | 'handle'>>
+  ) => Promise<Pick<RuntimeTerminalCreate, 'ptyId' | 'handle'> & Partial<RuntimeTerminalCreate>>
 }
 
 export type UserBashLaunchPlan = {
@@ -137,12 +115,24 @@ export type UserBashLaunchPlan = {
   plan: PtyShellLaunchPlan
 }
 
-export type LaunchUserBashPtyResult = {
+type LaunchUserBashPtyBase = {
   ptyId: string
   handle: string
   cwd: string
   shell: string
 }
+
+export type LaunchUserBashPtyResult =
+  | (LaunchUserBashPtyBase & { status: 'running' })
+  | (LaunchUserBashPtyBase & {
+      status: 'completed'
+      exitedBeforeSpawnReply: true
+      exitCode: number
+      snapshot?: string
+      snapshotCols?: number
+      snapshotRows?: number
+      isAlternateScreen?: boolean
+    })
 
 export function isAllowedHumanBashEnvKey(
   key: string,
@@ -303,10 +293,20 @@ export async function launchUserBashPty(
   if (!created.ptyId) {
     throw new Error('User bash launch did not return a ptyId')
   }
-  return {
-    ptyId: created.ptyId,
-    handle: created.handle,
-    cwd,
-    shell: launch.shell
+  const base = { ptyId: created.ptyId, handle: created.handle, cwd, shell: launch.shell }
+  if (created.exitedBeforeSpawnReply === true) {
+    return {
+      ...base,
+      status: 'completed',
+      exitedBeforeSpawnReply: true,
+      exitCode: created.exitCode ?? 0,
+      ...(created.snapshot !== undefined ? { snapshot: created.snapshot } : {}),
+      ...(created.snapshotCols !== undefined ? { snapshotCols: created.snapshotCols } : {}),
+      ...(created.snapshotRows !== undefined ? { snapshotRows: created.snapshotRows } : {}),
+      ...(created.isAlternateScreen !== undefined
+        ? { isAlternateScreen: created.isAlternateScreen }
+        : {})
+    }
   }
+  return { ...base, status: 'running' }
 }
