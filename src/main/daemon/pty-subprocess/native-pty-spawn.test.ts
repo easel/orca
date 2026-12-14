@@ -196,9 +196,10 @@ describe('spawnNativeDaemonPty on macOS', () => {
       isolateEnvironment: true,
       env: { SHELL: '/bin/sh' },
       onMacosTccSpawnStrategy: strategy
-    })) as unknown as { reportsChildExitStatus: boolean }
+    })) as unknown as { reportsChildExitStatus: boolean; retainStartupOutput?: boolean }
 
     expect(oneShotHandle.reportsChildExitStatus).toBe(true)
+    expect(oneShotHandle.retainStartupOutput).toBe(true)
     expect(wrapMacosTccMock).not.toHaveBeenCalled()
     expect(ptySpawn).toHaveBeenCalledWith(
       '/bin/sh',
@@ -213,9 +214,10 @@ describe('spawnNativeDaemonPty on macOS', () => {
       rows: 24,
       cwd: '/tmp',
       shellOverride: '/bin/sh'
-    })) as unknown as { reportsChildExitStatus: boolean }
+    })) as unknown as { reportsChildExitStatus: boolean; retainStartupOutput?: boolean }
 
     expect(interactiveHandle.reportsChildExitStatus).toBe(false)
+    expect(interactiveHandle.retainStartupOutput).toBeUndefined()
     expect(wrapMacosTccMock).toHaveBeenCalledTimes(1)
   })
 })

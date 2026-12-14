@@ -135,6 +135,7 @@ export async function createPtySubprocess(opts: PtySubprocessOptions): Promise<S
       requestedCwd: opts.cwd,
       sessionId: opts.sessionId,
       startupAgentRecognition: launch.startupAgentRecognition,
+      ...(opts.oneShotCommand !== undefined ? { retainStartupOutput: true } : {}),
       // Claimed here, synchronously with the handle's own subscription, so no event falls between.
       ...(spawned.claimStartupEvents ? { startupEvents: spawned.claimStartupEvents() } : {})
     })
