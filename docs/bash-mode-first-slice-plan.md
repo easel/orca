@@ -67,3 +67,8 @@
 - **Interface:** `NativeChatTextBlock.userBash?: UserBashJournalRecord`; `NativeChatUserBashContext: { exclude: (runId: string, excluded: boolean) => Promise<void> } | null`; `NativeChatUserBashRow({ record, cleared? })`.
 - **Focused test:** `pnpm test src/shared/agent-session/view/structured-agent-session-status-block.test.ts --maxWorkers=2` (plus `pnpm tc:web`)
 - **Risks:** Showing **Exclude** after `record.readWith !== undefined` misleads users (render "Sent with next message" once consumed). Failing to clear `activeUserBash` when the journal row completes leaves a stale dock open. Route calls through `callStructuredAgentSession(props.target, ...)` so paired desktops use `runtimeEnvironments:call`.
+
+## Job 2b — Wire `oneShotCommand` & Human Env Isolation Through the Daemon Spawn Chain
+
+- **Goal:** Forward `TerminalCreateOptions.oneShotCommand` from `runtime.createTerminal` through the daemon RPC spawn chain down to `createPtySubprocess` (and bypass `buildTerminalWorkspaceEnv` agent-hook injection and `injectTerminalProjectEnv` project runtime secrets when `oneShotCommand` is set), scheduled with a Codex review.
+- **Intermediate files (8):** `src/main/runtime/terminal/launch/terminal-create.ts`, `src/main/providers/pty/provider-contract.ts`, `src/main/daemon/providers/adapter/daemon-pty-spawn-request.ts`, `src/main/daemon/protocol/daemon-rpc-contract.ts`, `src/main/daemon/server/daemon-terminal-admission.ts`, `src/main/daemon/terminal-host/terminal-host-create-contract.ts`, `src/main/daemon/terminal-host/terminal-host-options.ts`, `src/main/daemon/terminal-host/terminal-host-session-publish.ts`.
