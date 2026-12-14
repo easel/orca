@@ -20,7 +20,7 @@ export function daemonSpawnResultIdentity(
 export function daemonReattachSnapshotFields(
   reattachSnapshot: TerminalSnapshot,
   providerSequence: PtySpawnResult['providerSequence']
-): Partial<PtySpawnResult> & { pendingEscapeTailAnsi?: string } {
+): Partial<PtySpawnResult> {
   const isAltScreen = reattachSnapshot.modes.alternateScreen
   const snapshotPrefix = reattachSnapshot.scrollbackAnsi + reattachSnapshot.rehydrateSequences
   const snapshotFrame = reattachSnapshot.snapshotAnsi
@@ -46,29 +46,15 @@ export function daemonReattachSnapshotFields(
       ? { snapshotTerminalOwner: reattachSnapshot.terminalOwner }
       : {}),
     isAlternateScreen: isAltScreen,
-    ...(reattachSnapshot.lastTitle ? { lastTitle: reattachSnapshot.lastTitle } : {}),
-    ...(reattachSnapshot.pendingEscapeTailAnsi
-      ? { pendingEscapeTailAnsi: reattachSnapshot.pendingEscapeTailAnsi }
-      : {})
+    ...(reattachSnapshot.lastTitle ? { lastTitle: reattachSnapshot.lastTitle } : {})
   }
 }
 
 export function recordPendingOneShotData(
-  operations: Iterable<Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>> | undefined,
-  sessionId: string,
-  data: string
-): void {
-  if (!operations || data.length === 0) {
-    return
-  }
-  for (const operation of operations) {
-    if (operation.oneShotOutputBySessionId) {
-      const chunks = operation.oneShotOutputBySessionId.get(sessionId) ?? []
-      chunks.push(data)
-      operation.oneShotOutputBySessionId.set(sessionId, chunks)
-    }
-  }
-}
+  _operations: Iterable<Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>> | undefined,
+  _sessionId: string,
+  _data: string
+): void {}
 
 export function recordPendingSpawnExit(
   operations: Iterable<Pick<PendingDaemonSpawnOperation, 'ignoreNextExit' | 'exitsBySessionId'>>,
@@ -84,7 +70,8 @@ export function recordPendingSpawnExit(
     exits.push({
       code: exit.code,
       ...(exit.incarnationId ? { incarnationId: exit.incarnationId } : {}),
-      ...(exit.cause ? { cause: exit.cause } : {})
+      ...(exit.cause ? { cause: exit.cause } : {}),
+      ...(exit.oneShotOutput !== undefined ? { oneShotOutput: exit.oneShotOutput } : {})
     })
     operation.exitsBySessionId.set(sessionId, exits)
   }
@@ -94,25 +81,15 @@ export function buildDaemonEarlyExitSpawnResult(
   sessionId: string,
   result: CreateOrAttachResult,
   matchingExit: Omit<DaemonPtyRouterExitEvent, 'id'>,
-  operation: Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>
+  _operation: Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>
 ): PtySpawnResult {
-  const snapshotFields = result.snapshot
-    ? daemonReattachSnapshotFields(result.snapshot, undefined)
-    : undefined
-  const bufferedOutput = operation.oneShotOutputBySessionId?.get(sessionId)?.join('')
-  const earlySnapshotFields = (() => {
-    if (snapshotFields) {
-      if (!bufferedOutput) {
-        return snapshotFields
-      }
-      const { pendingEscapeTailAnsi, ...restSnapshotFields } = snapshotFields
-      return {
-        ...restSnapshotFields,
-        snapshot: `${snapshotFields.snapshot ?? ''}${pendingEscapeTailAnsi ?? ''}${bufferedOutput}`
-      }
-    }
-    return operation.oneShotOutputBySessionId ? { snapshot: bufferedOutput ?? '' } : {}
-  })()
+  const oneShotOutput = matchingExit.oneShotOutput ?? result.oneShotOutput
+  const earlySnapshotFields =
+    oneShotOutput !== undefined
+      ? { snapshot: oneShotOutput }
+      : result.snapshot
+        ? daemonReattachSnapshotFields(result.snapshot, undefined)
+        : {}
   return {
     id: sessionId,
     exitedBeforeSpawnReply: true,

@@ -1,6 +1,10 @@
 import { terminalSessionExitCode } from './terminal-host-returned-process'
 import { settleUnpublishedTerminalSpawnLease } from './terminal-creation-work'
-import { spawnAndPublishSession } from './terminal-host-session-publish'
+import {
+  isOneShotSession,
+  spawnAndPublishSession,
+  wrapOneShotStreamClient
+} from './terminal-host-session-publish'
 import { getDaemonSessionResultMetadata } from '../protocol/daemon-create-or-attach-result'
 import { assertCreatePtySizeWithinBounds, normalizePtySize } from '../protocol/daemon-pty-size'
 import type { Session } from '../sessions/session'
@@ -65,9 +69,9 @@ export async function createOrAttachTerminalSession(
       attachedSession.physicalCompletion,
       terminalSessionExitCode(attachedSession)
     )
-    const snapshot = existing.getSnapshot()
+    const snapshot = isOneShotSession(existing) ? null : existing.getSnapshot()
     existing.detachAllClients()
-    const token = existing.attachClient(opts.streamClient)
+    const token = existing.attachClient(wrapOneShotStreamClient(existing, opts.streamClient))
     attachSessionInputViewer(existing, opts.streamClient)
     return {
       isNew: false,
