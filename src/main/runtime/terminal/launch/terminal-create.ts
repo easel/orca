@@ -26,7 +26,7 @@ import { randomUUID } from 'node:crypto'
 import type { RuntimePtyController } from '../lifecycle/runtime-pty-controller-contract'
 import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../../shared/agent-launch/startup/setup-agent-sequencing'
 import { mergeTerminalEnvDeletionKeys } from './runtime-agent-launch-resolution'
-import { terminalSpawnOptions } from './terminal-spawn-options'
+import { assertTerminalCreateSelector, terminalSpawnOptions } from './terminal-spawn-options'
 import { createDesktopTerminal } from './orca-runtime-create-terminal-desktop'
 import { terminalCreateTeamAllocation } from './terminal-create-team-allocation'
 import { createIdempotentCallback } from './pty-spawn-commit-callback'
@@ -45,9 +45,7 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
     // Internal creation evidence; RPC and preload callers never supply it.
     ...evidence: TerminalWorkspaceCreationEvidence
   ): Promise<RuntimeTerminalCreate> {
-    if (opts.startupAgent && selector === undefined) {
-      throw new Error(`startupAgent ${opts.startupAgent} requires a workspace selector.`)
-    }
+    assertTerminalCreateSelector(selector, opts)
     const launcherSpawnArgs = admitPairedCreateColors(
       opts.terminalColorQueryReplies,
       opts.terminalViewAttributes
@@ -61,7 +59,10 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
       }
       const { ptyController } = this
       const workspace = await this.resolveTerminalCreateLaunchScope(selector, opts, ...evidence)
-      const agentOpts = await this.resolveAgentTerminalCreateOptions(workspace, opts)
+      const isolateEnvironment = opts.isolateEnvironment === true
+      const agentOpts = isolateEnvironment
+        ? opts
+        : await this.resolveAgentTerminalCreateOptions(workspace, opts)
       // The workspace it is filed under: a teammate's own for theirs, else the one it runs in.
       const list = tabListOfPty({ worktreeId: workspace.id, holder: agentOpts.holder })
       const saved = this.getWorkspaceSessionForWorktree(list)
@@ -93,37 +94,49 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
         leafId
       })
       const releaseStablePaneCreate = createIdempotentCallback(claimedStablePaneCreate)
-      const launchToken = agentLaunchTokenFor(launchOpts, randomUUID)
+      const launchToken = isolateEnvironment
+        ? undefined
+        : agentLaunchTokenFor(launchOpts, randomUUID)
       const teamAllocation = terminalCreateTeamAllocation(this.claudeAgentTeams)
       let effectiveLaunchConfig = launchOpts.launchConfig
       let result!: Awaited<ReturnType<NonNullable<RuntimePtyController['spawn']>>>
       const spawnFresh = async (operation: PaneSpawnOperation) => {
-        const baseEnv = withAgentLaunchToken(launchOpts.env, launchToken)
-        const agentTeams = await teamAllocation
-          .prepare(
-            {
-              launchConfig: launchOpts.launchConfig,
-              command: launchOpts.command,
-              claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
-              claudeAgentTeamsMode: this.store?.getSettings?.().claudeAgentTeamsMode,
-              baseEnv: { ...process.env, ...baseEnv },
-              adoptedBeforeLaunch: null
-            },
-            preAllocatedHandle
-          )
-          .catch((error: unknown) => {
-            releaseStablePaneCreate()
-            throw error
-          })
-        const { plan: agentTeamsPlan, sequencedStartupCommand } = agentTeams
-        effectiveLaunchConfig = agentTeams.effectiveLaunchConfig
-        const env = this.buildTerminalWorkspaceEnv(
-          workspace,
-          sequencedStartupCommand
-            ? { ...baseEnv, [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: sequencedStartupCommand }
-            : baseEnv,
-          agentTeamsPlan?.env
-        )
+        const baseEnv = isolateEnvironment
+          ? { ...launchOpts.env }
+          : withAgentLaunchToken(launchOpts.env, launchToken)
+        const agentTeams = isolateEnvironment
+          ? null
+          : await teamAllocation
+              .prepare(
+                {
+                  launchConfig: launchOpts.launchConfig,
+                  command: launchOpts.command,
+                  claudeAgentTeamsSourceCommand: launchOpts.claudeAgentTeamsSourceCommand,
+                  claudeAgentTeamsMode: this.store?.getSettings?.().claudeAgentTeamsMode,
+                  baseEnv: { ...process.env, ...baseEnv },
+                  adoptedBeforeLaunch: null
+                },
+                preAllocatedHandle
+              )
+              .catch((error: unknown) => {
+                releaseStablePaneCreate()
+                throw error
+              })
+        const agentTeamsPlan = agentTeams?.plan ?? null
+        const sequencedStartupCommand = agentTeams?.sequencedStartupCommand
+        effectiveLaunchConfig = agentTeams?.effectiveLaunchConfig ?? launchOpts.launchConfig
+        const env = isolateEnvironment
+          ? baseEnv
+          : this.buildTerminalWorkspaceEnv(
+              workspace,
+              sequencedStartupCommand
+                ? {
+                    ...baseEnv,
+                    [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: sequencedStartupCommand
+                  }
+                : baseEnv,
+              agentTeamsPlan?.env
+            )
         if (launchOpts.signal?.aborted) {
           throw new Error('client_disconnected')
         }
@@ -138,29 +151,14 @@ export abstract class OrcaRuntimeWithCreateTerminal extends OrcaRuntimeWithTermi
             command: sequencedStartupCommand
               ? launchOpts.command
               : (agentTeamsPlan?.command ?? launchOpts.command),
-            launchAgent: launchOpts.launchAgent,
-            ...(launchOpts.trustWorktreeId ? { trustWorktreeId: launchOpts.trustWorktreeId } : {}),
             launchConfig: effectiveLaunchConfig,
-            ...(launchOpts.appliedSessionOptions
-              ? { appliedSessionOptions: launchOpts.appliedSessionOptions }
-              : {}),
             ...(launchToken ? { launchToken } : {}),
-            commandDelivery: 'provider',
-            startupCommandDelivery: launchOpts.startupCommandDelivery,
             env,
             envToDelete: mergeTerminalEnvDeletionKeys(
               launchOpts.envToDelete,
               agentTeamsPlan?.envToDelete
             ),
-            resumeProviderSession: launchOpts.resumeProviderSession,
-            ...(launchOpts.resumeOrigin ? { resumeOrigin: launchOpts.resumeOrigin } : {}),
-            telemetry: launchOpts.telemetry,
-            connectionId: workspace.connectionId,
             worktreeId: list,
-            resolvedWorkspace: workspace,
-            preAllocatedHandle,
-            tabId,
-            leafId,
             ...terminalSpawnOptions({
               launchOpts,
               workspace,

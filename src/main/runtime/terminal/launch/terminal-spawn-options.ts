@@ -1,3 +1,4 @@
+import type { TerminalWorkspaceLaunchScope } from '../../orchestration/terminal-authority/structured-sessions/runtime-legacy-worker-terminal-recovery-types'
 import type { TerminalCreateOptions } from './terminal-create-options'
 import type { SpawnIntent } from '../../../../shared/terminal/pty/admission/spawn-admission-contract'
 import type { PaneSpawnOperation } from '../../../ipc/pty/pane/pane-spawn-operation'
@@ -36,6 +37,18 @@ function callerSpawnScope(
   }
 }
 
+export function assertTerminalCreateSelector(
+  selector: string | undefined,
+  opts: Pick<TerminalCreateOptions, 'startupAgent' | 'oneShotCommand' | 'isolateEnvironment'>
+): void {
+  if (opts.startupAgent && selector === undefined) {
+    throw new Error(`startupAgent ${opts.startupAgent} requires a workspace selector.`)
+  }
+  if ((opts.oneShotCommand !== undefined || opts.isolateEnvironment) && selector === undefined) {
+    throw new Error('oneShotCommand and isolateEnvironment require a workspace selector.')
+  }
+}
+
 export function terminalSpawnOptions({
   launchOpts,
   workspace,
@@ -48,7 +61,7 @@ export function terminalSpawnOptions({
   operation
 }: {
   launchOpts: TerminalCreateOptions
-  workspace: { id: string }
+  workspace: TerminalWorkspaceLaunchScope
   preAllocatedHandle: string
   tabId: string
   leafId: string
@@ -58,6 +71,25 @@ export function terminalSpawnOptions({
   operation: PaneSpawnOperation
 }) {
   return {
+    ...(launchOpts.oneShotCommand !== undefined
+      ? { oneShotCommand: launchOpts.oneShotCommand }
+      : {}),
+    ...(launchOpts.isolateEnvironment === true ? { isolateEnvironment: true } : {}),
+    launchAgent: launchOpts.launchAgent,
+    ...(launchOpts.trustWorktreeId ? { trustWorktreeId: launchOpts.trustWorktreeId } : {}),
+    ...(launchOpts.appliedSessionOptions
+      ? { appliedSessionOptions: launchOpts.appliedSessionOptions }
+      : {}),
+    commandDelivery: 'provider' as const,
+    startupCommandDelivery: launchOpts.startupCommandDelivery,
+    resumeProviderSession: launchOpts.resumeProviderSession,
+    ...(launchOpts.resumeOrigin ? { resumeOrigin: launchOpts.resumeOrigin } : {}),
+    telemetry: launchOpts.telemetry,
+    connectionId: workspace.connectionId,
+    resolvedWorkspace: workspace,
+    preAllocatedHandle,
+    tabId,
+    leafId,
     ...spawnShellInputs(launchOpts),
     ...(terminalColorQueryReplies ? { terminalColorQueryReplies } : {}),
     ...launcherSpawnArgs,
