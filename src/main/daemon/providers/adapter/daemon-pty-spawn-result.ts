@@ -99,7 +99,11 @@ export abstract class DaemonPtySpawnResult extends DaemonPtySpawnRequest {
         ...(result.exitCause ? { exitCause: result.exitCause } : {}),
         ...(result.incarnationId ? { incarnationId: result.incarnationId } : {}),
         ...(result.pid !== undefined ? { pid: result.pid } : {}),
-        ...(result.snapshot ? daemonReattachSnapshotFields(result.snapshot, undefined) : {}),
+        ...(result.oneShotOutput !== undefined
+          ? { snapshot: result.oneShotOutput }
+          : result.snapshot
+            ? daemonReattachSnapshotFields(result.snapshot, undefined)
+            : {}),
         ...(result.releaseUsersRecorded ? { releaseUsersRecorded: true as const } : {})
       }
     }
@@ -298,9 +302,6 @@ export abstract class DaemonPtySpawnResult extends DaemonPtySpawnRequest {
         pid,
         ...(providerWslDistro !== undefined ? { wslDistro: providerWslDistro } : {}),
         ...(providerSequence ? { providerSequence } : {}),
-        ...(opts.oneShotCommand !== undefined && result.snapshot
-          ? daemonReattachSnapshotFields(result.snapshot, providerSequence)
-          : {}),
         ...(seededFromMemory ? { historySeeded: true as const } : {})
       })
     }

@@ -36,6 +36,7 @@ export type DaemonCreateOrAttachResult = {
   exitedBeforeSpawnReply?: true
   exitCode?: number
   exitCause?: TerminalExitCause
+  oneShotOutput?: string
 }
 
 export function getDaemonSessionResultMetadata(session: {

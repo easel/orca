@@ -21,7 +21,12 @@ export type ExitEvent = {
   event: 'exit'
   sessionId: string
   /** Older daemons omit cause; treat it as unknown instead of inferring a cause from the exit code (STA-4536). */
-  payload: { code: number; incarnationId?: PtyIncarnationId; cause?: TerminalExitCause }
+  payload: {
+    code: number
+    incarnationId?: PtyIncarnationId
+    cause?: TerminalExitCause
+    oneShotOutput?: string
+  }
 }
 
 export type TerminalErrorEvent = {

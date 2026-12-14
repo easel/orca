@@ -42,7 +42,12 @@ export type CreateOrAttachOptions = {
   }
   streamClient: {
     onData: (data: string, rawLength?: number, transformed?: boolean, seq?: number) => void
-    onExit: (code: number, incarnationId: PtyIncarnationId, cause?: TerminalExitCause) => void
+    onExit: (
+      code: number,
+      incarnationId: PtyIncarnationId,
+      cause?: TerminalExitCause,
+      oneShotOutput?: string
+    ) => void
     /** The child may still run, but its PTY master no longer takes input. */
     onInputClosed?: (incarnationId: PtyIncarnationId) => void
   }
@@ -71,4 +76,5 @@ export type CreateOrAttachResult = {
   exitedBeforeSpawnReply?: true
   exitCode?: number
   exitCause?: TerminalExitCause
+  oneShotOutput?: string
 }
