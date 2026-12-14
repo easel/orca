@@ -6,6 +6,7 @@ import { CMD_EXE_COMMAND_LINE_MAX_CHARS } from '../../providers/shell-launch/win
 import { parseWslPath } from '../../wsl/filesystem/unc-path-access'
 import { msysDrivePathToWindows } from '../../../shared/file-access/cross-platform-path'
 import { toLinuxPath, toWindowsWslPath } from '../../../shared/file-access/wsl-paths'
+import { quoteStartupArg } from '../../../shared/agent-launch/startup/tui-agent-startup-shell'
 import { quotePosixShell } from '../../../shared/shell/launch/shell-argument-quoting'
 import { buildWslExecArgs } from '../../../shared/shell/wsl/wsl-login-shell-command'
 import type { WslSessionContext } from './wsl-session-context'
@@ -95,7 +96,8 @@ export function resolveOneShotWindowsLaunch(
     env.CHERE_INVOKING ??= '1'
     shellArgs = ['-lc', oneShotCommand]
   } else if (base === 'pwsh.exe' || base === 'powershell.exe') {
-    shellArgs = ['-NoLogo', '-Command', oneShotCommand]
+    const restoreCwd = `try { Set-Location -LiteralPath ${quoteStartupArg(nativeCwd, 'powershell')} -ErrorAction Stop } catch { Write-Error $_; exit 1 }`
+    shellArgs = ['-NoLogo', '-Command', `${restoreCwd}\n${oneShotCommand}`]
     for (const c of resolveWindowsPowerShellSpawnChain(shellPath, { env })) {
       if (['pwsh.exe', 'powershell.exe'].includes(pathWin32.basename(c).toLowerCase())) {
         windowsFallbackAttempts.push({

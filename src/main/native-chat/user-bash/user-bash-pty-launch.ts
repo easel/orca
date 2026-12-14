@@ -1,3 +1,4 @@
+import { restoreManagedDataAccountEnvironment } from '../../../shared/agent-launch/environment/managed-data-account-environment'
 import {
   BOT_TOOLS_TOKEN_ENV,
   MCP_TOKEN_ENV,
@@ -163,8 +164,10 @@ export function buildHumanBashEnvironment(
   baseEnv: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform
 ): Record<string, string> {
+  const sourceEnv: Record<string, string | undefined> = { ...baseEnv }
+  restoreManagedDataAccountEnvironment(sourceEnv)
   const env: Record<string, string> = {}
-  for (const [key, value] of Object.entries(baseEnv)) {
+  for (const [key, value] of Object.entries(sourceEnv)) {
     if (value !== undefined && isAllowedHumanBashEnvKey(key, platform)) {
       env[key] = value
     }

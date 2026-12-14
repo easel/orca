@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type * as SpawnPreflight from './spawn-preflight'
 
 const { ptySpawn, wrapMacosTccMock } = vi.hoisted(() => ({
   ptySpawn: vi.fn(),
@@ -29,6 +30,19 @@ vi.mock('./daemon-pty-physical-owner', () => ({
     recover: async () => {},
     observeExit: () => {}
   })
+}))
+vi.mock('./spawn-preflight', async (importOriginal) => {
+  const actual = await importOriginal<typeof SpawnPreflight>()
+  return {
+    ...actual,
+    preflightPtySpawn: vi.fn(async () => undefined)
+  }
+})
+vi.mock('./subprocess-handle', () => ({
+  createDaemonPtySubprocessHandle: (args: Record<string, unknown>) => args
+}))
+vi.mock('../../node-runtime/managed-runtime-release-users', () => ({
+  noteTerminalRuntimeReleaseUser: vi.fn()
 }))
 
 const originalPlatform = process.platform
@@ -150,6 +164,58 @@ describe('spawnNativeDaemonPty on macOS', () => {
       windowsFallbackAttempts: []
     })
     expect(wrapped.reportsChildExitStatus).toBe(false)
+    expect(wrapMacosTccMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('wires oneShotCommand through createPtySubprocess to skip /usr/bin/login and preserve exit status', async () => {
+    const proc = { pid: 3, onData: vi.fn(), onExit: vi.fn() }
+    ptySpawn.mockReturnValue(proc)
+    wrapMacosTccMock.mockImplementation((file: string, args: string[]) => ({
+      file: '/usr/bin/login',
+      args: [
+        '-flpq',
+        'alice',
+        '/bin/bash',
+        '-c',
+        'exec -l -- "$@"',
+        'orca-tcc-login',
+        file,
+        ...args
+      ]
+    }))
+    const strategy = vi.fn()
+    const { createPtySubprocess } = await import('./pty-subprocess')
+
+    const oneShotHandle = (await createPtySubprocess({
+      sessionId: 'user-bash-mac',
+      cols: 80,
+      rows: 24,
+      cwd: '/tmp',
+      shellOverride: '/bin/sh',
+      oneShotCommand: 'exit 42',
+      isolateEnvironment: true,
+      env: { SHELL: '/bin/sh' },
+      onMacosTccSpawnStrategy: strategy
+    })) as unknown as { reportsChildExitStatus: boolean }
+
+    expect(oneShotHandle.reportsChildExitStatus).toBe(true)
+    expect(wrapMacosTccMock).not.toHaveBeenCalled()
+    expect(ptySpawn).toHaveBeenCalledWith(
+      '/bin/sh',
+      ['-c', 'exit 42'],
+      expect.objectContaining({ cwd: '/tmp' })
+    )
+    expect(strategy).toHaveBeenCalledWith('direct')
+
+    const interactiveHandle = (await createPtySubprocess({
+      sessionId: 'interactive-mac',
+      cols: 80,
+      rows: 24,
+      cwd: '/tmp',
+      shellOverride: '/bin/sh'
+    })) as unknown as { reportsChildExitStatus: boolean }
+
+    expect(interactiveHandle.reportsChildExitStatus).toBe(false)
     expect(wrapMacosTccMock).toHaveBeenCalledTimes(1)
   })
 })

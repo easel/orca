@@ -119,6 +119,51 @@ describe('buildHumanBashEnvironment', () => {
     })
   })
 
+  it('restores or omits managed OpenCode/Devin XDG_DATA_HOME and XDG_STATE_HOME overlays', () => {
+    const withOriginal = buildHumanBashEnvironment(
+      {
+        HOME: '/Users/alice',
+        PATH: '/usr/bin:/bin',
+        XDG_DATA_HOME: '/tmp/orca-managed-opencode/data',
+        XDG_STATE_HOME: '/tmp/orca-managed-opencode/state',
+        ORCA_DATA_ACCOUNT_PROVIDER: 'opencode',
+        ORCA_DATA_ACCOUNT_DATA_HOME: '/tmp/orca-managed-opencode/data',
+        ORCA_DATA_ACCOUNT_STATE_HOME: '/tmp/orca-managed-opencode/state',
+        ORCA_DATA_ACCOUNT_ORIGINAL_ENV: JSON.stringify({
+          XDG_DATA_HOME: '/Users/alice/.local/share',
+          XDG_STATE_HOME: null,
+          OPENCODE_AUTH_CONTENT: null,
+          OPENCODE_DB: null
+        }),
+        OPENCODE_AUTH_CONTENT: '',
+        OPENCODE_DB: 'opencode.db'
+      },
+      'darwin'
+    )
+
+    expect(withOriginal.XDG_DATA_HOME).toBe('/Users/alice/.local/share')
+    expect(withOriginal.XDG_STATE_HOME).toBeUndefined()
+    expect(withOriginal.ORCA_DATA_ACCOUNT_PROVIDER).toBeUndefined()
+    expect(withOriginal.ORCA_DATA_ACCOUNT_DATA_HOME).toBeUndefined()
+    expect(withOriginal.OPENCODE_DB).toBeUndefined()
+
+    const withoutSnapshot = buildHumanBashEnvironment(
+      {
+        HOME: '/Users/alice',
+        PATH: '/usr/bin:/bin',
+        XDG_DATA_HOME: '/tmp/orca-managed-devin/data',
+        XDG_STATE_HOME: '/tmp/orca-managed-devin/state',
+        ORCA_DATA_ACCOUNT_PROVIDER: 'devin',
+        ORCA_DATA_ACCOUNT_DATA_HOME: '/tmp/orca-managed-devin/data',
+        ORCA_DATA_ACCOUNT_STATE_HOME: '/tmp/orca-managed-devin/state'
+      },
+      'darwin'
+    )
+
+    expect(withoutSnapshot.XDG_DATA_HOME).toBeUndefined()
+    expect(withoutSnapshot.XDG_STATE_HOME).toBeUndefined()
+  })
+
   it('includes the required isolation keys in HUMAN_BASH_ENV_KEYS_TO_DELETE', () => {
     expect(HUMAN_BASH_ENV_KEYS_TO_DELETE).toEqual(
       expect.arrayContaining([
@@ -160,13 +205,13 @@ describe('one-shot user-shell launch plan', () => {
     }
   )
 
-  it('uses PowerShell -Command without -NoExit on Windows', () => {
+  it('uses PowerShell -Command without -NoExit and restores cwd before running on Windows', () => {
     vi.spyOn(process, 'platform', 'get').mockReturnValue('win32')
     const spawn: PtySubprocessOptions = {
       sessionId: 'pane',
       cols: 100,
       rows: 30,
-      cwd: 'C:\\repo',
+      cwd: "C:\\alice's repo",
       shellOverride: 'powershell.exe',
       oneShotCommand: 'Get-ChildItem'
     }
@@ -174,7 +219,10 @@ describe('one-shot user-shell launch plan', () => {
     const plan = createPtyShellLaunchPlan(spawn, env)
 
     expect(plan.shellPath.toLowerCase()).toContain('powershell')
-    expect(plan.shellArgs).toEqual(['-NoLogo', '-Command', 'Get-ChildItem'])
+    expect(plan.shellArgs.slice(0, 2)).toEqual(['-NoLogo', '-Command'])
+    expect(plan.shellArgs[2]).toBe(
+      "try { Set-Location -LiteralPath 'C:\\alice''s repo' -ErrorAction Stop } catch { Write-Error $_; exit 1 }\nGet-ChildItem"
+    )
     expect(plan.shellArgs).not.toContain('-NoExit')
     expect(plan.startupCommandDeliveredInShellArgs).toBe(true)
   })
