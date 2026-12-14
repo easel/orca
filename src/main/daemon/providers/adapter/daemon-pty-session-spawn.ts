@@ -303,6 +303,7 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     const exitedResult: PtySpawnResult = {
       id: sessionId,
       exitedBeforeSpawnReply: true,
+      exitCode: matchingExit.code,
       ...(matchingExit.cause ? { exitCause: matchingExit.cause } : {}),
       ...(result.incarnationId ? { incarnationId: result.incarnationId } : {}),
       ...(result.agentSessionEnsure ? { agentSessionEnsure: result.agentSessionEnsure } : {}),

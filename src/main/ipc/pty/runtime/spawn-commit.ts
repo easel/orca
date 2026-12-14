@@ -8,11 +8,24 @@ import { normalizeValidPaneKey } from '../pane/key-state'
 import type { RuntimePtySpawnState } from './spawn-state'
 import { startupCwdFallbackOutcome } from '../host-env/spawn-startup-target'
 import { commitPtySpawn } from '../spawn/spawn-commit-assembly'
+import { restoreProvisionalPtySize } from '../spawn/spawn-options-assembly'
+import { seedHeadlessTerminalFromSpawnResult } from '../pane/terminal-spawn-restore'
 import type { PtySpawnPaneBinding } from '../spawn/spawn-commit-binding'
 import { spawnCommitBindingOrigin } from '../../../persistence/loading-store/terminal-bindings/pty-binding-span'
 import { commitPtyWithOpenCodePromptIntent } from '../../../opencode/startup-prompts/opencode-startup-prompt-owner'
 
 export async function commitRuntimePtySpawn(ctx: RuntimePtySpawnState) {
+  if (ctx.spawnOptions.oneShotCommand !== undefined && ctx.result.exitedBeforeSpawnReply === true) {
+    seedHeadlessTerminalFromSpawnResult(ctx.deps.runtime, ctx.result)
+    restoreProvisionalPtySize(ctx, { exitedBeforeSpawnReply: true })
+    return {
+      kind: 'committed' as const,
+      result: {
+        ...provenSpawnResponse(ctx.result, ctx.provedSnapshotSeq),
+        savedStartupCwd: ctx.requestedCwd
+      }
+    }
+  }
   return commitPtyWithOpenCodePromptIntent(ctx, () => {
     const args = ctx.args
     const startupCwdFallback = startupCwdFallbackOutcome(ctx.startupCwdFallback, ctx.result)
