@@ -19,6 +19,8 @@ import type { PtyHistorySeed } from '../../../providers/pty/provider-contract'
 
 export type TerminalCreateOptions = {
   command?: string
+  /** Run a single user-shell command and exit with its status (no interactive wrapper). */
+  oneShotCommand?: string
   /** Spawn Windows shell as the PTY process; selecting it through command creates only a child and later returns to the unwanted default shell. */
   shellOverride?: string
   claudeAgentTeamsSourceCommand?: string

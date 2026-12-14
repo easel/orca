@@ -28,6 +28,8 @@ export type PtySubprocessOptions = {
   env?: Record<string, string>
   envToDelete?: string[]
   command?: string
+  /** Run a single user-shell command and exit with its status (no interactive wrapper). */
+  oneShotCommand?: string
   startupCommandDelivery?: StartupCommandDelivery
   launchAgent?: TuiAgent
   shellOverride?: string
