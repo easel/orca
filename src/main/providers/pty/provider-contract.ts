@@ -72,6 +72,10 @@ export type PtySpawnOptions = {
   /** In-process local spawn handoff: spawn assembly already ran Antigravity terminal preparation. */
   antigravityAccountPrepared?: true
   command?: string
+  /** Run a single user-shell command and exit with its status (no interactive wrapper). */
+  oneShotCommand?: string
+  /** Start strictly from env without merging daemon ambient env or injecting hook/project vars. */
+  isolateEnvironment?: boolean
   /** Pane text shown before a fresh startup command, written by the host that spawns its shell. */
   startupNotice?: string
   commandDelivery?: 'renderer' | 'provider'

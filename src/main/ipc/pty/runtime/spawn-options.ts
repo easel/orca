@@ -30,17 +30,23 @@ export async function buildRuntimePtySpawnOptions(
     ptySpawnCommitReported = true
     args.onPtySpawnCommitted?.()
   }
-  const deletions = assemblePtySpawnEnvDeletions({
-    env: ctx.env,
-    callerEnvToDelete: args.envToDelete,
-    agentTeamsEnvToDelete: [],
-    isDaemonHostSpawn: ctx.isDaemonHostSpawn,
-    connectionId: args.connectionId,
-    skipCodexHomeEnv: ctx.skipCodexHomeEnv,
-    stripInheritedOrcaCodexHome: ctx.stripInheritedOrcaCodexHome,
-    codexResumeHomeSelected: ctx.codexResumeHomeSelected,
-    settings
-  })
+  const isolateEnvironment = args.isolateEnvironment === true
+  const deletions = isolateEnvironment
+    ? {
+        env: ctx.env ? { ...ctx.env } : undefined,
+        envToDelete: args.envToDelete ? [...args.envToDelete] : []
+      }
+    : assemblePtySpawnEnvDeletions({
+        env: ctx.env,
+        callerEnvToDelete: args.envToDelete,
+        agentTeamsEnvToDelete: [],
+        isDaemonHostSpawn: ctx.isDaemonHostSpawn,
+        connectionId: args.connectionId,
+        skipCodexHomeEnv: ctx.skipCodexHomeEnv,
+        stripInheritedOrcaCodexHome: ctx.stripInheritedOrcaCodexHome,
+        codexResumeHomeSelected: ctx.codexResumeHomeSelected,
+        settings
+      })
   ctx.env = deletions.env
   ctx.materializedPaneKey = ctx.hostSessionBinding
     ? makePaneKey(ctx.hostSessionBinding.tabId, ctx.hostSessionBinding.leafId)
@@ -60,6 +66,8 @@ export async function buildRuntimePtySpawnOptions(
     env: ctx.env,
     envToDelete: deletions.envToDelete,
     launchCommand: ctx.launchCommand,
+    ...(args.oneShotCommand !== undefined ? { oneShotCommand: args.oneShotCommand } : {}),
+    ...(isolateEnvironment ? { isolateEnvironment: true } : {}),
     cwd: ctx.cwd,
     prevalidatedCwd: ctx.prevalidatedCwd,
     isDaemonHostSpawn: ctx.isDaemonHostSpawn,
@@ -82,31 +90,32 @@ export async function buildRuntimePtySpawnOptions(
   })
   ctx.spawnOptions = launch.spawnOptions
   ctx.env = launch.env
-  if (launch.env) {
+  if (launch.env && !isolateEnvironment) {
     ctx.deps.runtime?.shareClaudeAgentTeamsLeadMcpEnv(launch.env)
   }
   ctx.launchCommand = launch.launchCommand
   ctx.terminalMcp = launch.terminalMcp
-  ctx.antigravityAccountNotice = ctx.preAdoptedStablePane
-    ? undefined
-    : await prepareAntigravityAccountForSpawnOptions({
-        launchAgent: args.launchAgent,
-        command:
-          launch.spawnOptions.command ??
-          args.command ??
-          launch.launchCommand ??
-          args.launchConfig?.agentCommand,
-        connectionId: args.connectionId,
-        isWsl: ctx.codexSelectionTarget.runtime === 'wsl',
-        env: launch.env,
-        envToDelete: deletions.envToDelete,
-        isDaemonHostSpawn: ctx.isDaemonHostSpawn,
-        spawnOptions: launch.spawnOptions,
-        onAccountPrepared: (accountId, selectionRevision) => {
-          ctx.antigravityLaunchAccountId = accountId
-          ctx.antigravityLaunchSelectionRevision = selectionRevision
-        }
-      })
+  ctx.antigravityAccountNotice =
+    ctx.preAdoptedStablePane || isolateEnvironment
+      ? undefined
+      : await prepareAntigravityAccountForSpawnOptions({
+          launchAgent: args.launchAgent,
+          command:
+            launch.spawnOptions.command ??
+            args.command ??
+            launch.launchCommand ??
+            args.launchConfig?.agentCommand,
+          connectionId: args.connectionId,
+          isWsl: ctx.codexSelectionTarget.runtime === 'wsl',
+          env: launch.env,
+          envToDelete: deletions.envToDelete,
+          isDaemonHostSpawn: ctx.isDaemonHostSpawn,
+          spawnOptions: launch.spawnOptions,
+          onAccountPrepared: (accountId, selectionRevision) => {
+            ctx.antigravityLaunchAccountId = accountId
+            ctx.antigravityLaunchSelectionRevision = selectionRevision
+          }
+        })
   ctx.provisionalPtySize = seedPtySpawnSize({
     sessionId: ctx.sessionId,
     sessionAppId: ctx.effectiveSessionAppId,
