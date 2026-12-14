@@ -67,4 +67,8 @@ export type CreateOrAttachResult = {
   cwdReadableByDaemon?: boolean
   /** The live child can no longer take input through its PTY master. */
   inputClosed?: true
+  /** One-shot command exited before spawn publication finished; carries its snapshot and exit code. */
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
+  exitCause?: TerminalExitCause
 }

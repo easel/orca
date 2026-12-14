@@ -157,6 +157,28 @@ export async function spawnAndPublishSession(
   physical.useRecovery(recoverUnpublishedTerminalSession(session))
   opts.onPhysicalOwner?.(session.physicalCompletion, terminalSessionExitCode(session))
   if (!session.isAlive) {
+    if (opts.oneShotCommand !== undefined) {
+      const snapshot = session.getSnapshot()
+      const exitCode = session.exitCode ?? 0
+      const exitCause = session.exitCause
+      const incarnationId = session.incarnationId
+      const shellState = session.shellState
+      const metadata = getDaemonSessionResultMetadata(session)
+      session.dispose()
+      return {
+        isNew: true,
+        snapshot,
+        pid: subprocess.pid,
+        shellState,
+        incarnationId,
+        ...metadata,
+        exitedBeforeSpawnReply: true as const,
+        exitCode,
+        ...(exitCause ? { exitCause } : {}),
+        ...(cwdReadableByDaemon !== null ? { cwdReadableByDaemon } : {}),
+        attachToken: Symbol('one-shot-exited')
+      }
+    }
     const error = terminalStartError(
       'agent_session_exited_during_start',
       session.exitCause,

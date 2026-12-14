@@ -205,15 +205,17 @@ export class DaemonTerminalAdmission {
       this.options.host.detach(routedSessionId, result.attachToken)
       throw new TerminalAttachCanceledError(routedSessionId)
     }
-    this.options.attachments.attach(routedSessionId, clientId, result.attachToken)
-    this.options.streamDataBatcher.refreshSessionDroppability(routedSessionId)
-    if (this.options.transientFactRelay.isBackgrounded(routedSessionId)) {
-      this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
-        type: 'event',
-        event: 'sessionBackgroundMarker',
-        sessionId: routedSessionId,
-        payload: { background: true }
-      })
+    if (!result.exitedBeforeSpawnReply) {
+      this.options.attachments.attach(routedSessionId, clientId, result.attachToken)
+      this.options.streamDataBatcher.refreshSessionDroppability(routedSessionId)
+      if (this.options.transientFactRelay.isBackgrounded(routedSessionId)) {
+        this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
+          type: 'event',
+          event: 'sessionBackgroundMarker',
+          sessionId: routedSessionId,
+          payload: { background: true }
+        })
+      }
     }
     this.options.log.log(result.isNew ? 'session-created' : 'session-attached', {
       sessionId: routedSessionId,
@@ -238,6 +240,9 @@ export class DaemonTerminalAdmission {
         ? { cwdReadableByDaemon: result.cwdReadableByDaemon }
         : {}),
       ...(result.inputClosed ? { inputClosed: true as const } : {}),
+      ...(result.exitedBeforeSpawnReply ? { exitedBeforeSpawnReply: true as const } : {}),
+      ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+      ...(result.exitCause ? { exitCause: result.exitCause } : {}),
       ...(rustPtyHostLaunch ? { rustPtyHostLaunch } : {}),
       // The gate's count as this spawn left it, so a start can report it with no request of its own.
       ...(result.isNew
