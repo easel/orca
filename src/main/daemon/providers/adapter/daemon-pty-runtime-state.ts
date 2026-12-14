@@ -52,6 +52,8 @@ export type PendingDaemonSpawnOperation = {
   exitsBySessionId: Map<string, Omit<DaemonPtyRouterExitEvent, 'id'>[]>
   ignoredExitIncarnationIds: Set<string>
   ignoreNextExit: boolean
+  /** Attach-only reattach must not own a one-shot completion. */
+  attachOnly?: true
 }
 
 export type HistoryRecoveryContext = {

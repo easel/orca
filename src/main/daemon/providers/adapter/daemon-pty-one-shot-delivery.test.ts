@@ -7,6 +7,7 @@ import { DaemonServer } from '../../server/daemon-server'
 import { getDaemonSocketPath } from '../../launch/daemon-spawner'
 import type { SubprocessHandle } from '../../sessions/session-subprocess-handle'
 import { DaemonPtyAdapter } from './daemon-pty-adapter'
+import { SessionNotFoundError } from '../../protocol/daemon-errors'
 import type { DaemonPtyRouterExitEvent } from '../../protocol/daemon-pty-router-events'
 
 const TOKEN = 'one-shot-delivery-capability'
@@ -187,5 +188,43 @@ describe.skipIf(process.platform === 'win32')('one-shot completion delivery', ()
 
     expect(exits.map((event) => event.code)).toEqual([0])
     expect(result.exitedBeforeSpawnReply).toBe(true)
+  })
+
+  it('keeps the exit listener as owner when an already-returned one-shot exits during reattach', async () => {
+    const deferred = deferredSubprocess('kept')
+    await start(() => deferred.subprocess)
+    const spawned = await adapter.spawn({
+      sessionId: 'reattach-one-shot',
+      cols: 80,
+      rows: 24,
+      cwd: dir,
+      oneShotCommand: 'printf kept',
+      isolateEnvironment: true
+    })
+    expect(spawned.exitedBeforeSpawnReply).toBeUndefined()
+    expect(exits).toEqual([])
+
+    const client = clientOf(adapter)
+    const origRequest = client.request.bind(client)
+    vi.spyOn(client, 'request').mockImplementation(async (type, payload, ...rest) => {
+      const reply = await origRequest(type, payload, ...rest)
+      const attachOnly =
+        typeof payload === 'object' &&
+        payload !== null &&
+        'attachOnly' in payload &&
+        payload.attachOnly === true
+      if (type === 'createOrAttach' && attachOnly) {
+        const frame = waitForExitFrame(3)
+        deferred.emitData('-more')
+        deferred.emitExit(3)
+        await frame.promise
+        frame.dispose()
+      }
+      return reply
+    })
+
+    await expect(adapter.attach(spawned.id)).rejects.toThrow(SessionNotFoundError)
+    expect(exits).toHaveLength(1)
+    expect(exits[0]).toMatchObject({ code: 3, oneShotOutput: 'kept-more' })
   })
 })

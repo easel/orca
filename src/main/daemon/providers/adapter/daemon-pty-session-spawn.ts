@@ -48,7 +48,8 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     const operation: PendingDaemonSpawnOperation = {
       exitsBySessionId: new Map(),
       ignoredExitIncarnationIds: new Set<string>(),
-      ignoreNextExit: false
+      ignoreNextExit: false,
+      ...(spawnOpts.attachOnly === true ? { attachOnly: true as const } : {})
     }
     const operations = this.pendingSpawnOperationsBySessionId.get(sessionId) ?? new Set()
     operations.add(operation)

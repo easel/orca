@@ -9,7 +9,10 @@ import {
   supportsDaemonFencedTermination
 } from '../../protocol/daemon-fenced-kill-request'
 import { emitPtyListeners, createPtyExitPayload } from './daemon-pty-listener-emission'
-import { recordPendingSpawnExit } from './daemon-spawn-result-identity'
+import {
+  pendingCreateOwnsOneShotExit,
+  recordPendingSpawnExit
+} from './daemon-spawn-result-identity'
 import type { DaemonPtyRouterExitEvent } from '../../protocol/daemon-pty-router-events'
 import { logWslPaneDiagnostic } from '../wsl/daemon-wsl-diagnostic-log'
 import { classifyWslBridgeExit, WSL_DISTRO_LOSS_EXIT_CODE } from '../wsl/daemon-wsl-bridge-exit'
@@ -220,11 +223,11 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
         if (wslDistro) {
           this.wslBridgeBootIdentity.noteExit(wslDistro, event.payload)
         }
-        // The pending spawn result is the only early one-shot completion. A later exit, after
-        // that spawn settles, is delivered by the exit listener below.
+        // A creating spawn owns an early one-shot completion. Attach-only reattach throws that
+        // result away, so the exit listener stays the owner for an already-returned one-shot.
         if (
           event.payload.oneShotOutput !== undefined &&
-          this.pendingSpawnOperationsBySessionId.has(event.sessionId)
+          pendingCreateOwnsOneShotExit(this.pendingSpawnOperationsBySessionId.get(event.sessionId))
         ) {
           return
         }

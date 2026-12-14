@@ -50,6 +50,21 @@ export function daemonReattachSnapshotFields(
   }
 }
 
+/** A creating spawn delivers an early one-shot exit. Attach-only reattach discards that result. */
+export function pendingCreateOwnsOneShotExit(
+  operations: Iterable<Pick<PendingDaemonSpawnOperation, 'attachOnly'>> | undefined
+): boolean {
+  if (operations === undefined) {
+    return false
+  }
+  for (const operation of operations) {
+    if (operation.attachOnly !== true) {
+      return true
+    }
+  }
+  return false
+}
+
 export function recordPendingSpawnExit(
   operations: Iterable<Pick<PendingDaemonSpawnOperation, 'ignoreNextExit' | 'exitsBySessionId'>>,
   sessionId: string,
