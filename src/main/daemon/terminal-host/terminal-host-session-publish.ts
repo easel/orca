@@ -158,6 +158,8 @@ export async function spawnAndPublishSession(
   opts.onPhysicalOwner?.(session.physicalCompletion, terminalSessionExitCode(session))
   if (!session.isAlive) {
     if (opts.oneShotCommand !== undefined) {
+      session.prepareForFinalSnapshot()
+      await session.settleShellOwnershipConfirmation()
       const snapshot = session.getSnapshot()
       const exitCode = session.exitCode ?? 0
       const exitCause = session.exitCause
