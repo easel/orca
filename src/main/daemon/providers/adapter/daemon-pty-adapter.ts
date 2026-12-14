@@ -220,6 +220,14 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
         if (wslDistro) {
           this.wslBridgeBootIdentity.noteExit(wslDistro, event.payload)
         }
+        // The pending spawn result is the only early one-shot completion. A later exit, after
+        // that spawn settles, is delivered by the exit listener below.
+        if (
+          event.payload.oneShotOutput !== undefined &&
+          this.pendingSpawnOperationsBySessionId.has(event.sessionId)
+        ) {
+          return
+        }
         // A terminate never exits 0 (awin: -1 per bridge pane; `exit`/`exit 0` gave 0): a clean exit is
         // the user's own, so it closes at once, without the settle wait or classification.
         if (wslDistro && event.payload.code !== 0 && isProvenProcessExit(event.payload.code)) {

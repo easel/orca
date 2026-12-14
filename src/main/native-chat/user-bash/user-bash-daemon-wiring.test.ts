@@ -91,6 +91,7 @@ function createMockSubprocess(immediateExit?: {
 
 type TestDaemonClient = {
   request: (type: string, payload: unknown, ...rest: unknown[]) => Promise<unknown>
+  onEvent: (listener: (event: unknown) => void) => () => void
   eventListeners: { each: (visit: (listener: (event: unknown) => void) => void) => void }
 }
 
@@ -102,13 +103,13 @@ function getAdapterClient(adapter: DaemonPtyAdapter): TestDaemonClient {
 function waitForExitCode(
   adapter: DaemonPtyAdapter,
   code: number
-): {
-  promise: Promise<void>
-  dispose: () => void
-} {
+): { promise: Promise<void>; dispose: () => void } {
   const deferred = Promise.withResolvers<void>()
-  const dispose = adapter.onExit((event) => {
-    if (event.code === code) {
+  // The spawn result owns an early one-shot completion, so wait for the stream frame.
+  const dispose = getAdapterClient(adapter).onEvent((raw) => {
+    // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: daemon stream frames are untyped JSON events.
+    const event = raw as { event?: string; payload?: { code?: number } }
+    if (event.event === 'exit' && event.payload?.code === code) {
       deferred.resolve()
     }
   })
