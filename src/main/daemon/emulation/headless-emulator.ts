@@ -228,10 +228,6 @@ export class HeadlessEmulator {
   }
 
   private tryWriteSync(data: string, opts?: HeadlessEmulatorWriteOptions): boolean {
-    // Preserve FIFO order and allow write('') fences to wait behind queued async writes.
-    if (this.pendingAsyncWrites > 0) {
-      return false
-    }
     const core = (this.terminal as TerminalWithSynchronousWrite)._core
     if (typeof core?.writeSync !== 'function') {
       return false

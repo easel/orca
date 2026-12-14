@@ -9,7 +9,7 @@ import {
   supportsDaemonFencedTermination
 } from '../../protocol/daemon-fenced-kill-request'
 import { emitPtyListeners, createPtyExitPayload } from './daemon-pty-listener-emission'
-import { recordPendingOneShotData, recordPendingSpawnExit } from './daemon-spawn-result-identity'
+import { recordPendingSpawnExit } from './daemon-spawn-result-identity'
 import type { DaemonPtyRouterExitEvent } from '../../protocol/daemon-pty-router-events'
 import { logWslPaneDiagnostic } from '../wsl/daemon-wsl-diagnostic-log'
 import { classifyWslBridgeExit, WSL_DISTRO_LOSS_EXIT_CODE } from '../wsl/daemon-wsl-bridge-exit'
@@ -147,11 +147,6 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
       }
 
       if (event.event === 'data') {
-        recordPendingOneShotData(
-          this.pendingSpawnOperationsBySessionId.get(event.sessionId),
-          event.sessionId,
-          event.payload.data
-        )
         this.markSessionDirty(event.sessionId)
         emitPtyListeners(this.dataListeners, (listener) =>
           listener({
@@ -251,7 +246,10 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
       isHostLoss ? { closeHistory: false } : undefined
     )
     emitPtyListeners(this.exitListeners, (listener) =>
-      listener(createPtyExitPayload(sessionId, isHostLoss ? { ...exit, hostLost: true } : exit))
+      listener({
+        ...createPtyExitPayload(sessionId, isHostLoss ? { ...exit, hostLost: true } : exit),
+        ...(exit.oneShotOutput !== undefined ? { oneShotOutput: exit.oneShotOutput } : {})
+      })
     )
   }
 

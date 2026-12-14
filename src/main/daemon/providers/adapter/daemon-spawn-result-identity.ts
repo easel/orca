@@ -50,12 +50,6 @@ export function daemonReattachSnapshotFields(
   }
 }
 
-export function recordPendingOneShotData(
-  _operations: Iterable<Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>> | undefined,
-  _sessionId: string,
-  _data: string
-): void {}
-
 export function recordPendingSpawnExit(
   operations: Iterable<Pick<PendingDaemonSpawnOperation, 'ignoreNextExit' | 'exitsBySessionId'>>,
   sessionId: string,
@@ -80,8 +74,7 @@ export function recordPendingSpawnExit(
 export function buildDaemonEarlyExitSpawnResult(
   sessionId: string,
   result: CreateOrAttachResult,
-  matchingExit: Omit<DaemonPtyRouterExitEvent, 'id'>,
-  _operation: Pick<PendingDaemonSpawnOperation, 'oneShotOutputBySessionId'>
+  matchingExit: Omit<DaemonPtyRouterExitEvent, 'id'>
 ): PtySpawnResult {
   const oneShotOutput = matchingExit.oneShotOutput ?? result.oneShotOutput
   const earlySnapshotFields =

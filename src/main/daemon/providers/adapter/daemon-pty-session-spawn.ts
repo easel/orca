@@ -47,7 +47,6 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     const sessionId = spawnOpts.sessionId ?? mintPtySessionId(spawnOpts.worktreeId)
     const operation: PendingDaemonSpawnOperation = {
       exitsBySessionId: new Map(),
-      ...(opts.oneShotCommand !== undefined ? { oneShotOutputBySessionId: new Map() } : {}),
       ignoredExitIncarnationIds: new Set<string>(),
       ignoreNextExit: false
     }
@@ -302,7 +301,7 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     }
     this.clearExitedSessionState(sessionId, matchingExit.code, result.incarnationId)
     // Exit can beat control or recovery work; return its proof without republishing dead session state.
-    return buildDaemonEarlyExitSpawnResult(sessionId, result, matchingExit, operation)
+    return buildDaemonEarlyExitSpawnResult(sessionId, result, matchingExit)
   }
 
   didExitBeforeSpawnReply(result: PtySpawnResult): boolean {
