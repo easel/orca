@@ -119,7 +119,7 @@ export function createBackendRuntimeForwarder(
           if (event.senderFrame !== event.sender.mainFrame) {
             throw new Error('Runtime RPC call must originate from the current main frame')
           }
-          assertFullTrustDesktopIpcSender(event, args.method, {
+          assertFullTrustDesktopIpcSender(event, args, {
             fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
             windowOfSender
           })
@@ -146,7 +146,7 @@ export function createBackendRuntimeForwarder(
           if (event.senderFrame !== event.sender.mainFrame) {
             throw new Error('Runtime subscription must originate from the current main frame')
           }
-          assertFullTrustDesktopIpcSender(event, args.method, {
+          assertFullTrustDesktopIpcSender(event, args, {
             fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
             windowOfSender
           })

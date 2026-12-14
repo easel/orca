@@ -270,7 +270,7 @@ function registerPassiveCallHandler(
     'runtimeEnvironments:call',
     async (event, args: WindowCallArgs): Promise<RuntimeRpcResponse<unknown>> => {
       const teammateView = isTeammateViewSelector(args.selector)
-      assertFullTrustRemoteIpcCall(event, args.method, teammateView, {
+      assertFullTrustRemoteIpcCall(event, args, teammateView, {
         fromWebContents: (sender) => BrowserWindow?.fromWebContents?.(sender) ?? null,
         windowOfSender
       })
