@@ -13,6 +13,17 @@ export function resolveTerminalPtyId(runtime: OrcaRuntimeService, handle: string
   }
 }
 
+export function resolveTerminalPtyIdForSleepClientEvent(
+  runtime: OrcaRuntimeService,
+  handle: string,
+  worktreeId: string
+): string | null {
+  return (
+    resolveTerminalPtyId(runtime, handle) ??
+    runtime.resolveRecordedTerminalSleepPtyId(handle, worktreeId)
+  )
+}
+
 /** User-bash capture PTYs are readable and writable only from the verified local desktop UI. */
 export function assertHumanDesktopUserBashTerminalAccess(
   ctx: HumanDesktopRpcGateContext,

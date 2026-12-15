@@ -33,9 +33,10 @@ import {
 import type { RpcContext } from '../../core'
 import type { BotNeedsYouCounts } from '../../../../../shared/bots/bot-change-scope'
 import { needsLegacyBotCounts } from '../bots-list-facts'
-import { stripPrivateTerminalSleepClientEvent } from '../../../client/events/private-terminal-sleep-client-event'
+import { deliverableWorktreeTerminalSleepClientEvent } from '../../../client/events/private-terminal-sleep-client-event'
 import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
-import { resolveTerminalPtyId } from '../../../../native-chat/user-bash/user-bash-pty-access'
+import { resolveTerminalPtyIdForSleepClientEvent } from '../../../../native-chat/user-bash/user-bash-pty-access'
+import type { RuntimeClientEvent } from '../../../../../shared/remote-runtime/session-graph/runtime-client-events'
 
 function legacyJournalRetirementDevice(ctx: RpcContext): string | undefined {
   return ctx.clientKind === 'runtime' &&
@@ -51,6 +52,18 @@ let clientEventSubscriptionSeq = 0
 
 // Older desktops share one age-filtered read per item notice.
 const legacyBotCounts = new WeakMap<BotNeedsYouCounts, Promise<BotNeedsYouCounts | null>>()
+
+function terminalSleepEventForCaller(
+  ctx: RpcContext,
+  runtime: RpcContext['runtime'],
+  event: Extract<RuntimeClientEvent, { type: 'worktreeTerminalSleepState' }>
+): Extract<RuntimeClientEvent, { type: 'worktreeTerminalSleepState' }> | null {
+  return deliverableWorktreeTerminalSleepClientEvent(event, {
+    strip: !isHumanDesktopRpcCaller(ctx),
+    resolvePtyId: (handle) =>
+      resolveTerminalPtyIdForSleepClientEvent(runtime, handle, event.worktreeId)
+  })
+}
 
 function legacyCountsForNotice(runtime: RpcContext['runtime'], counts: BotNeedsYouCounts) {
   let legacy = legacyBotCounts.get(counts)
@@ -120,13 +133,14 @@ export const CLIENT_EVENT_METHODS = [
                 )
               return
             }
-            deliver(
-              event.type === 'worktreeTerminalSleepState' && !isHumanDesktopRpcCaller(ctx)
-                ? stripPrivateTerminalSleepClientEvent(event, (handle) =>
-                    resolveTerminalPtyId(runtime, handle)
-                  )
-                : event
-            )
+            if (event.type === 'worktreeTerminalSleepState') {
+              const deliverable = terminalSleepEventForCaller(ctx, runtime, event)
+              if (deliverable) {
+                deliver(deliverable)
+              }
+              return
+            }
+            deliver(event)
           },
           { consumesTerminalSideEffects: clientKind !== 'mobile', tabLists }
         )
@@ -184,8 +198,15 @@ export const CLIENT_EVENT_METHODS = [
 
         // Listen before snapshotting to close the subscribe race and replay sleep state missed during disconnect.
         for (const event of runtime.getTerminalSleepClientEventSnapshot?.() ?? []) {
-          if (runtime.clientEventHeard(event, tabLists)) {
-            deliver(event)
+          if (!runtime.clientEventHeard(event, tabLists)) {
+            continue
+          }
+          const deliverable =
+            event.type === 'worktreeTerminalSleepState'
+              ? terminalSleepEventForCaller(ctx, runtime, event)
+              : event
+          if (deliverable) {
+            deliver(deliverable)
           }
         }
         for (const event of runtime.getNativeChatLaunchDraftResolutionClientEventSnapshot?.() ??

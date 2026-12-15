@@ -46,4 +46,20 @@ describe('stripPrivateTerminalSleepClientEvent', () => {
       ).terminalHandles
     ).toEqual([])
   })
+
+  it('drops opaque handles when live resolve fails but sleep-time mapping names a private run', () => {
+    expect(
+      stripPrivateTerminalSleepClientEvent(
+        {
+          type: 'worktreeTerminalSleepState',
+          worktreeId: 'ws-1',
+          generation: 1,
+          phase: 'committed',
+          ptyIds: [SHARED_PTY],
+          terminalHandles: ['term_opaque_sleep']
+        },
+        (handle) => (handle === 'term_opaque_sleep' ? PRIVATE_PTY : null)
+      ).terminalHandles
+    ).toEqual([])
+  })
 })

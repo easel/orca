@@ -1,11 +1,26 @@
 import type { RuntimeClientEvent } from '../../../../shared/remote-runtime/session-graph/runtime-client-events'
 import type { HostWorktreeTarget } from '../../../../shared/worktree/host-qualified-identity'
+import { worktreeIdsEqual } from '../../../../shared/worktree/id'
 import { WORKTREE_TERMINALS_SLEEPING_ERROR } from '../../../../shared/workspace/lifecycle/workspace-sleep'
 import type { PtyList } from '../records/runtime-terminal-state-records'
 import { hostSleepKey, listSleepWorkspaceId } from './worktree-terminal-sleep-key'
 import { OrcaRuntimeWithSleepResolvedWorktreeTerminals } from './worktree-terminal-sleep'
 
 export abstract class OrcaRuntimeWithTerminalSleepSnapshot extends OrcaRuntimeWithSleepResolvedWorktreeTerminals {
+  resolveRecordedTerminalSleepPtyId(handle: string, worktreeId: string): string | null {
+    for (const state of this.terminalSleepStateByHostWorktree.values()) {
+      if (!worktreeIdsEqual(state.worktreeId, worktreeId)) {
+        continue
+      }
+      for (const [ptyId, handles] of Object.entries(state.terminalHandlesByPtyId)) {
+        if (handles.includes(handle)) {
+          return ptyId
+        }
+      }
+    }
+    return null
+  }
+
   getTerminalSleepClientEventSnapshot(): RuntimeClientEvent[] {
     const events: RuntimeClientEvent[] = []
     const sleepStates = [...this.terminalSleepStateByHostWorktree.values()].sort((a, b) =>
