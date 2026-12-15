@@ -196,3 +196,12 @@ export function requireHumanDesktopRpcCaller(ctx: HumanDesktopRpcGateContext): v
     throw new HumanOnlyRpcForbiddenError('Desktop caller scope must be owner')
   }
 }
+
+export function isHumanDesktopRpcCaller(ctx: HumanDesktopRpcGateContext): boolean {
+  try {
+    requireHumanDesktopRpcCaller(ctx)
+    return true
+  } catch {
+    return false
+  }
+}

@@ -21,7 +21,6 @@ import { structuredAgentSessionConversationFence } from '../../../../../native-c
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import { defineMethod, type RpcContext } from '../../../core'
 import { requireStructuredSessionHost as requireSessionHost } from '../creation/structured-agent-session-gate'
-import { unregisterUserBashCapturePty } from '../../../../../native-chat/user-bash/user-bash-pty-access'
 import { requireHumanDesktopRpcCaller } from './user-bash-gate'
 
 const USER_BASH_HOST_UNAVAILABLE_RE =
@@ -126,7 +125,6 @@ async function completeUserBashRun(
       ...(captured?.usedAlternateScreen ? { usedAlternateScreen: true } : {})
     })
   }
-  unregisterUserBashCapturePty(current?.ptyId ?? '')
 }
 
 async function recordRunningUserBash(
@@ -146,7 +144,6 @@ async function recordRunningUserBash(
   } catch (error) {
     unsubscribe?.()
     capture?.dispose()
-    unregisterUserBashCapturePty(record.ptyId)
     await runtime.closeTerminal(handle).catch((closeError: unknown) => {
       console.warn('[user-bash] failed to close an unrecorded run', {
         sessionId,

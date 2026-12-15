@@ -1,4 +1,5 @@
 import { TerminalStreamOpcode } from '../../../../../shared/terminal/stream/terminal-stream-protocol'
+import { isUserBashTerminalId } from '../../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import {
   TERMINAL_MULTIPLEX_MAX_ACTIVE_STREAMS_PER_CONNECTION,
   TERMINAL_MULTIPLEX_STREAM_LIMIT_ERROR
@@ -15,6 +16,11 @@ function finalizeResolvedMultiplexPty(
 ): string | null {
   if (!leaf?.ptyId) {
     state.sendStreamError(request.streamId, 'no_connected_pty')
+    state.emit({ type: 'end', streamId: request.streamId })
+    return null
+  }
+  if (isUserBashTerminalId(leaf.ptyId) && !state.allowUserBash) {
+    state.sendStreamError(request.streamId, 'forbidden')
     state.emit({ type: 'end', streamId: request.streamId })
     return null
   }

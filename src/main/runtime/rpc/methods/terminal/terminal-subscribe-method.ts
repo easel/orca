@@ -11,6 +11,9 @@ import {
 import type { TerminalSubscriptionArgs } from './terminal-subscribe-types'
 import { registerTerminalSubscription } from './terminal-subscription-registration'
 import { recordMobileViewOpened } from '../../../../telemetry/mobile-client-telemetry'
+import { assertHumanDesktopUserBashTerminalAccess } from '../../../../native-chat/user-bash/user-bash-pty-access'
+import { requireHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
+import { isUserBashTerminalId } from '../../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 
 export const TERMINAL_SUBSCRIBE_METHODS = [
   defineStreamingMethod({
@@ -18,9 +21,8 @@ export const TERMINAL_SUBSCRIBE_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalSubscribe,
-    handler: async (
-      params,
-      {
+    handler: async (params, context, emit) => {
+      const {
         runtime,
         connectionId,
         requestId,
@@ -31,9 +33,8 @@ export const TERMINAL_SUBSCRIBE_METHODS = [
         pairedDeviceId,
         clientId: viewerDeviceId,
         clientCapabilities
-      },
-      emit
-    ) => {
+      } = context
+      assertHumanDesktopUserBashTerminalAccess(context, runtime, params.terminal)
       const isMobile = params.client?.type === 'mobile'
       const useBinaryStream = params.capabilities?.terminalBinaryStream === 1 && Boolean(sendBinary)
       // Validate before registration so impossible requests cannot evict a live stream.
@@ -72,6 +73,9 @@ export const TERMINAL_SUBSCRIBE_METHODS = [
             return
           }
           leaf = { ptyId }
+        }
+        if (isUserBashTerminalId(leaf?.ptyId)) {
+          requireHumanDesktopRpcCaller(context)
         }
         if (isMobile && leaf?.ptyId) {
           // Opening a terminal counts as workspace use for cleanup.

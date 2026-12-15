@@ -1,4 +1,5 @@
 import { frameAgentStatus } from './frame-agent-status'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import {
   normalizeCompatibleAgentStatusEntryForOwner,
   normalizeCompatibleAgentTitleForOwner,
@@ -6,11 +7,7 @@ import {
 } from '../../../../shared/agent-status/title/agent-title-owner'
 import { resolvePaneAgentOwnerRecord } from '../../../../shared/agent-status/identity/pane-agent-owner'
 import type { AgentStatusIpcPayload } from '../../../../shared/agent-status/contracts/agent-status-ipc-payload'
-import type {
-  RuntimeMobileSessionClientTab,
-  RuntimeMobileSessionTerminalTab
-} from '../../../../shared/remote-runtime/session-graph/runtime-mobile-session-tab-contracts'
-import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
+import type { RuntimeMobileSessionClientTab } from '../../../../shared/remote-runtime/session-graph/runtime-mobile-session-tab-contracts'
 import type {
   RuntimeMobileSessionTabsResult,
   RuntimeMobileSessionTabsSnapshot
@@ -28,7 +25,10 @@ import {
   resolveMainLayoutStatusPty,
   selectRuntimeHookAgentRowForPane
 } from './runtime-mobile-agent-status-projection'
-import { finalizeRuntimeMobileSessionTabsResult } from './runtime-mobile-session-result-finalization'
+import {
+  finalizeRuntimeMobileSessionTabsResult,
+  sharedMobileSessionSnapshot
+} from './runtime-mobile-session-result-finalization'
 import { withStructuredChatStatus } from './runtime-mobile-structured-tab-status'
 import type { RuntimeMobileSessionProjectionHost } from './runtime-mobile-session-projection-contract'
 import {
@@ -41,18 +41,11 @@ import {
 import { projectRuntimeMobileSessionTitle } from './runtime-mobile-session-title-projection'
 import { createRuntimeMobileTerminalSurfaceTitles } from './runtime-mobile-terminal-surface-title'
 
-function appliedSessionOptionsOf(
-  pty: RuntimePtyWorktreeRecord | null,
-  host: RuntimeMobileSessionProjectionHost
-): Pick<RuntimeMobileSessionTerminalTab, 'appliedSessionOptions'> {
-  const values = pty ? host.getUntypedLaunchSessionOptions(pty) : undefined
-  return values ? { appliedSessionOptions: { ...values } } : {}
-}
-
 export function projectRuntimeMobileSessionTabs(
-  snapshot: RuntimeMobileSessionTabsSnapshot,
+  source: RuntimeMobileSessionTabsSnapshot,
   host: RuntimeMobileSessionProjectionHost
 ): RuntimeMobileSessionTabsResult {
+  const snapshot = sharedMobileSessionSnapshot(source)
   const tabs: RuntimeMobileSessionClientTab[] = []
   let liveBrowserTabsByPageId: ReturnType<typeof host.getLiveBrowserTabs> | null = null
   const getHookRowsForPane = createHookRowsForPaneReader(host)
@@ -106,6 +99,9 @@ export function projectRuntimeMobileSessionTabs(
     const livePty = pty?.connected && isPtyLive(pty.ptyId) ? pty : null
     // Drop later tabs sharing an already-claimed PTY so handles stay unique.
     const resolvedLivePtyId = liveLeafPtyId ?? livePty?.ptyId ?? null
+    if (isUserBashTerminalId(resolvedLivePtyId)) {
+      continue
+    }
     if (resolvedLivePtyId !== null) {
       if (claimedLivePtyIds.has(resolvedLivePtyId)) {
         continue
@@ -286,6 +282,7 @@ export function projectRuntimeMobileSessionTabs(
         : undefined
     // A window themes its rows; without one (a server), the host's own palette does.
     const terminalTheme = tab.terminalTheme ?? host.hostTerminalTheme?.()
+    const appliedSessionOptions = terminalPty && host.getUntypedLaunchSessionOptions(terminalPty)
     tabs.push({
       type: 'terminal',
       id: tab.id,
@@ -311,7 +308,7 @@ export function projectRuntimeMobileSessionTabs(
       ...(tab.launchDraftCreatedAt !== undefined
         ? { launchDraftCreatedAt: tab.launchDraftCreatedAt }
         : {}),
-      ...appliedSessionOptionsOf(terminalPty, host),
+      ...(appliedSessionOptions ? { appliedSessionOptions: { ...appliedSessionOptions } } : {}),
       isActive: tab.isActive,
       ...(terminalHandle
         ? { status: 'ready' as const, terminal: terminalHandle }

@@ -16,6 +16,7 @@ import { installMultiplexSlotFrames } from './terminal-multiplex-slot-frames'
 import { installMultiplexSubscribeFrame } from './terminal-multiplex-subscribe-frame'
 import { createMultiplexPtyWaitAdmission } from './terminal-multiplex-pty-wait-admission'
 import { TerminalMultiplexLinkEstimate } from './terminal-multiplex-link-estimate'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
 
 export const TERMINAL_MULTIPLEX_METHODS = [
   defineStreamingMethod({
@@ -23,9 +24,8 @@ export const TERMINAL_MULTIPLEX_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalMultiplex,
-    handler: async (
-      _params,
-      {
+    handler: async (_params, context, emit) => {
+      const {
         runtime,
         connectionId,
         pairedDeviceId,
@@ -34,9 +34,7 @@ export const TERMINAL_MULTIPLEX_METHODS = [
         signal,
         clientId,
         clientCapabilities
-      },
-      emit
-    ) => {
+      } = context
       if (!sendBinary || !registerBinaryStreamHandler || !connectionId) {
         throw new Error('binary_terminal_stream_required')
       }
@@ -50,6 +48,7 @@ export const TERMINAL_MULTIPLEX_METHODS = [
         runtime,
         connectionId,
         pairedDeviceId,
+        allowUserBash: isHumanDesktopRpcCaller(context),
         viewer: remoteTerminalViewer(clientId, clientCapabilities),
         sendBinary,
         registerBinaryStreamHandler,

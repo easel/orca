@@ -1,7 +1,6 @@
-import {
-  withoutGitGraph,
-  type LayoutClientVisibility
-} from '../../../../../shared/workspace-layout/client-views/workspace-layout-client-visibility'
+import { isUserBashTerminalId } from '../../../../../shared/native-chat/user-bash/user-bash-terminal-id'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
+import type { LayoutClientVisibility } from '../../../../../shared/workspace-layout/client-views/workspace-layout-client-visibility'
 import type { BrowserTabClientHost } from '../../../../../shared/browser/client-hosting/browser-tab-client-host'
 import {
   readsGitGraph,
@@ -57,7 +56,11 @@ export const WORKSPACE_LAYOUT_METHODS = [
       if (pairedDeviceId != null) {
         hiddenKinds.add('pull-request')
       }
-      const project = hiddenKinds.size > 0 ? createGitGraphFrameProjection(hiddenKinds) : null
+      const hideUserBash = !isHumanDesktopRpcCaller(context)
+      const project =
+        hiddenKinds.size > 0 || hideUserBash
+          ? createGitGraphFrameProjection(hiddenKinds, hideUserBash)
+          : null
       const emit = (frame: WorkspaceLayoutStreamFrame): void =>
         emitFrame(project ? project(frame) : frame)
       const keys = params?.workspaces
@@ -239,17 +242,20 @@ export const LAYOUT_APPLY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: LayoutApplyParams,
-    handler: async (params, { runtime, clientCapabilities, pairedDeviceId, windowKey }) => {
+    handler: async (params, context) => {
+      const { runtime, clientCapabilities, pairedDeviceId, windowKey } = context
       const hidesGraph = !readsGitGraph(clientCapabilities)
       const hidesPr = pairedDeviceId != null
+      const hideUserBash = !isHumanDesktopRpcCaller(context)
       const visibility: LayoutClientVisibility | undefined =
-        hidesGraph && hidesPr
-          ? { tab: (tab) => tab.kind !== 'git-graph' && tab.kind !== 'pull-request' }
-          : hidesGraph
-            ? withoutGitGraph
-            : hidesPr
-              ? { tab: (tab) => tab.kind !== 'pull-request' }
-              : undefined
+        hidesGraph || hidesPr || hideUserBash
+          ? {
+              tab: (tab) =>
+                (!hidesGraph || tab.kind !== 'git-graph') &&
+                (!hidesPr || tab.kind !== 'pull-request') &&
+                (!hideUserBash || !isUserBashTerminalId(tab.id))
+            }
+          : undefined
       return runtime.splitWorkspaces.applyClient(
         withCallerClientHost(params.command, pairedDeviceId),
         windowKey,

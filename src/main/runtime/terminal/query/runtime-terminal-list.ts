@@ -1,4 +1,5 @@
 import { physicalWorkspaceOf } from '../../../../shared/workspace/identity/person-workspace-key'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { windowOwns } from '../../session-tabs/person/person-workspace-target'
 import type { RuntimeMobileSessionTabsSnapshot } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import type {
@@ -77,6 +78,7 @@ export class RuntimeTerminalList {
        *  teammate's own in their agent's Home, for them. */
       takes?: (filedIn: string) => boolean
       alternateScreenGridPreviews?: boolean
+      includeUserBash?: boolean
     }
   ): Promise<RuntimeTerminalListResult> {
     const takes = opts.takes ?? ((filedIn: string) => windowOwns(filedIn))
@@ -131,7 +133,10 @@ export class RuntimeTerminalList {
       throw new Error('terminal_liveness_unavailable')
     }
     const provenLivePtyIds = inventory?.allLivePtyIds ?? null
-    const ptys = [...this.deps.getPtys()]
+    const isVisible = (row: { ptyId?: string | null; tabId?: string | null }) =>
+      opts.includeUserBash === true ||
+      (!isUserBashTerminalId(row.ptyId) && !isUserBashTerminalId(row.tabId))
+    const ptys = [...this.deps.getPtys()].filter(isVisible)
     const liveWorktreeIds = new Set(
       ptys.filter((pty) => pty.connected).map((pty) => pty.worktreeId)
     )
@@ -139,7 +144,7 @@ export class RuntimeTerminalList {
     const leafPtyIds = new Set<string>()
     if (graphEpoch !== null) {
       for (const leaf of this.deps.getLeaves()) {
-        if (!inTarget(leaf.worktreeId, targetId)) {
+        if (!isVisible(leaf) || !inTarget(leaf.worktreeId, targetId)) {
           continue
         }
         if (opts.requireFreshPtyLiveness && (!leaf.ptyId || !refreshedPtyIds?.has(leaf.ptyId))) {
@@ -160,7 +165,7 @@ export class RuntimeTerminalList {
       }
       if (!opts.requireFreshPtyLiveness) {
         for (const leaf of this.deps.unmountedSleptAgents(targetId ?? undefined, opts.handles)) {
-          if (inTarget(leaf.worktreeId, targetId)) {
+          if (isVisible(leaf) && inTarget(leaf.worktreeId, targetId)) {
             terminals.push(this.deps.buildLeafSummary(leaf, worktreesById, provenLivePtyIds))
           }
         }

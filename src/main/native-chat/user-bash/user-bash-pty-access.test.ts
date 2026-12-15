@@ -1,20 +1,12 @@
 import { describe, expect, it } from 'vitest'
 import { HumanOnlyRpcForbiddenError } from '../../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
 import { DESKTOP_RPC_CALLER } from '../../runtime/rpc/callers/rpc-caller-identity'
-import {
-  assertHumanDesktopUserBashTerminalAccess,
-  isUserBashCapturePty,
-  registerUserBashCapturePty,
-  unregisterUserBashCapturePty
-} from './user-bash-pty-access'
+import { assertHumanDesktopUserBashTerminalAccess } from './user-bash-pty-access'
 
 describe('user-bash capture pty access', () => {
   it('tracks capture PTYs and refuses non-desktop terminal access', () => {
-    registerUserBashCapturePty('pty-capture')
-    expect(isUserBashCapturePty('pty-capture')).toBe(true)
-
     const runtime = {
-      resolveLiveLeafForHandle: () => ({ ptyId: 'pty-capture' })
+      resolveLiveLeafForHandle: () => ({ ptyId: 'orca-user-bash-123' })
     }
 
     expect(() =>
@@ -42,8 +34,5 @@ describe('user-bash capture pty access', () => {
         'handle-capture'
       )
     ).not.toThrow()
-
-    unregisterUserBashCapturePty('pty-capture')
-    expect(isUserBashCapturePty('pty-capture')).toBe(false)
   })
 })

@@ -24,11 +24,8 @@ import {
   TerminalResolvePane,
   TerminalSetPaneTitle
 } from '../../../../../shared/rpc-contract/terminal/terminal-unary-params'
-import {
-  assertHumanDesktopUserBashTerminalAccess,
-  isUserBashCapturePty
-} from '../../../../native-chat/user-bash/user-bash-pty-access'
-import { requireHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
+import { assertHumanDesktopUserBashTerminalAccess } from '../../../../native-chat/user-bash/user-bash-pty-access'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
 
 export const TERMINAL_QUERY_METHODS = [
   defineMethod({
@@ -46,42 +43,24 @@ export const TERMINAL_QUERY_METHODS = [
       const includePreview = params.includePreview !== false
       const result = await runtime.listTerminals(params.worktree, params.limit, {
         handles: params.handles,
+        includeUserBash: isHumanDesktopRpcCaller(ctx),
         requireFreshPtyLiveness: params.requireFreshPtyLiveness,
         includeVisualLayouts: params.includeVisualLayouts,
         // A teammate lists their own terminals in their agent's Home, the host's everywhere else.
         takes: (filedIn) => callerTakesTabList(runtime.bots.list(), filedIn, callerScope),
         alternateScreenGridPreviews: includePreview
       })
-      let hideUserBashCapture = false
-      try {
-        requireHumanDesktopRpcCaller(ctx)
-      } catch {
-        hideUserBashCapture = true
-      }
-      const visibleTerminals = hideUserBashCapture
-        ? result.terminals.filter((terminal) => !isUserBashCapturePty(terminal.ptyId))
-        : result.terminals
-      if (includePreview && !params.includeAttention && !hideUserBashCapture) {
+      if (includePreview && !params.includeAttention) {
         return result
       }
-      const mapped = visibleTerminals.map(({ preview, ...terminal }) => ({
+      const mapped = result.terminals.map(({ preview, ...terminal }) => ({
         ...terminal,
         ...(includePreview ? { preview } : {}),
         ...(params.includeAttention && terminal.ptyId
           ? { attention: runtime.getTerminalAttention(terminal.ptyId) }
           : {})
       }))
-      return hideUserBashCapture
-        ? {
-            ...result,
-            terminals: mapped,
-            totalCount: mapped.length,
-            truncated: mapped.length < result.totalCount
-          }
-        : {
-            ...result,
-            terminals: mapped
-          }
+      return { ...result, terminals: mapped }
     }
   }),
   defineMethod({
@@ -89,11 +68,11 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalResolveActive,
-    handler: async (params, { runtime }) => ({
-      handle: await runtime.resolveActiveTerminal(
-        params.worktree,
-        params.requireUnambiguous ? { requireUnambiguous: true } : {}
-      )
+    handler: async (params, ctx) => ({
+      handle: await ctx.runtime.resolveActiveTerminal(params.worktree, {
+        ...(params.requireUnambiguous ? { requireUnambiguous: true } : {}),
+        ...(isHumanDesktopRpcCaller(ctx) ? { includeUserBash: true } : {})
+      })
     })
   }),
   defineMethod({
@@ -146,9 +125,10 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalHandle,
-    handler: async (params, { runtime }) => ({
-      terminal: await runtime.showTerminal(params.terminal)
-    })
+    handler: async (params, ctx) => {
+      assertHumanDesktopUserBashTerminalAccess(ctx, ctx.runtime, params.terminal)
+      return { terminal: await ctx.runtime.showTerminal(params.terminal) }
+    }
   }),
   defineMethod({
     // Read identity only: structured workers have no writable terminal, so never return terminal.show's shape.

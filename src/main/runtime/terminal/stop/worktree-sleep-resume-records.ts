@@ -1,3 +1,4 @@
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { paneAgentIdentity } from '../../../agent-hooks/server/pane-agent-identity'
 import {
   isResumableTuiAgent,
@@ -191,9 +192,16 @@ export function clearClosedWorktreeResumeRecords(
   worktreeId: string,
   closedTabIds: readonly string[]
 ): WorkspaceSessionState | Error | null {
+  const privateTab = (tabId: string, ptyId?: string | null): boolean =>
+    isUserBashTerminalId(tabId) ||
+    isUserBashTerminalId(ptyId) ||
+    Object.values(session.terminalLayoutsByTabId?.[tabId]?.ptyIdsByLeafId ?? {}).some(
+      isUserBashTerminalId
+    )
   const sleepingAgentSessionsByPaneKey = Object.fromEntries(
     Object.entries(session.sleepingAgentSessionsByPaneKey ?? {}).filter(
-      ([, record]) => record.worktreeId !== worktreeId
+      ([, record]) =>
+        record.worktreeId !== worktreeId || (!!record.tabId && privateTab(record.tabId))
     )
   )
   const terminalPtyIncarnationsByPaneKey = Object.fromEntries(
@@ -201,9 +209,11 @@ export function clearClosedWorktreeResumeRecords(
       ([paneKey]) => !closedTabIds.some((tabId) => paneKey.startsWith(`${tabId}:`))
     )
   )
-  const remainingTerminalRows = session.tabsByWorktree[worktreeId] ?? []
+  const remainingTerminalRows = (session.tabsByWorktree[worktreeId] ?? []).filter(
+    (tab) => !privateTab(tab.id, tab.ptyId)
+  )
   const remainingUnifiedTerminalTabs = (session.unifiedTabs?.[worktreeId] ?? []).filter(
-    (tab) => tab.contentType === 'terminal'
+    (tab) => tab.contentType === 'terminal' && !privateTab(tab.entityId)
   )
   if (remainingTerminalRows.length > 0 || remainingUnifiedTerminalTabs.length > 0) {
     return new Error('terminal_close_incomplete')

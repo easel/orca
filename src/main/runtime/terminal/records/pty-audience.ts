@@ -7,6 +7,7 @@ import {
   type PersonWorkspaceRef
 } from '../../../../shared/workspace/identity/person-workspace-key'
 import { structuredAgentSessionIdOfTab } from '../../../../shared/agent-session/view/structured-agent-session-tab'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { parsePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import { parsePtySessionId } from '../../../../shared/terminal/pty/lifecycle/pty-session-id-format'
 import type { TabPerson } from '../../../bots/team-share/teammate-rules'
@@ -66,7 +67,8 @@ export function ptysVisibleTo<T extends { readonly ptyId: string; readonly workt
   return new Map(
     [...ptys].filter(
       ([ptyId, pty]) =>
-        isOwnerPty(ptyId, pty) || (viewer !== 'owner' && teammateOfPty(pty) === viewer)
+        !isUserBashTerminalId(ptyId) &&
+        (isOwnerPty(ptyId, pty) || (viewer !== 'owner' && teammateOfPty(pty) === viewer))
     )
   )
 }

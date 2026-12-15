@@ -1,4 +1,5 @@
 import { normalizeMobileSessionTabSelection } from '../layout/mobile-session-tab-selection'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import type { OrcaRuntimeWithTouchMobileSessionTabsForWorktree as TouchMobileSessionTabsForWorktreeMethods } from '../restoration/mobile-session-membership'
 import { OrcaRuntimeWithHasLiveOrPersistedServeOrSshOwnedPtyBinding } from '../../session-lifecycle/close/has-live-or-persisted-serve-or-ssh-owned-pty-binding'
 import type { RuntimePtyWorktreeRecord } from '../../terminal/records/runtime-terminal-state-records'
@@ -53,6 +54,8 @@ export abstract class OrcaRuntimeWithPublishPtyBackedMobileSessionTerminal exten
     }
   ): void {
     if (
+      isUserBashTerminalId(pty.ptyId) ||
+      isUserBashTerminalId(args.tabId) ||
       !this.isMobileSessionSurfaceMembershipAllowed(worktreeId, args.tabId, args.leafId, pty.ptyId)
     ) {
       return

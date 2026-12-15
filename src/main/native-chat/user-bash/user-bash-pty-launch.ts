@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto'
+import { USER_BASH_TERMINAL_ID_PREFIX } from '../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { restoreManagedDataAccountEnvironment } from '../../../shared/agent-launch/environment/managed-data-account-environment'
 import {
   BOT_TOOLS_TOKEN_ENV,
@@ -25,7 +27,6 @@ import {
 import type { PtySubprocessOptions } from '../../daemon/pty-subprocess/pty-subprocess'
 import { removeChromiumDisabledSessionBus } from '../../pty/shell-startup/chromium-session-bus-env'
 import type { TerminalCreateOptions } from '../../runtime/terminal/launch/terminal-create-options'
-import { registerUserBashCapturePty, unregisterUserBashCapturePty } from './user-bash-pty-access'
 
 const HUMAN_BASH_ENV_ALLOWLIST_COMMON = new Set(
   (
@@ -280,9 +281,15 @@ export async function launchUserBashPty(
     cols: args.cols,
     rows: args.rows
   })
+  // Pane admission and daemon spawn can publish identity before the desktop reveal returns.
+  const id = USER_BASH_TERMINAL_ID_PREFIX + randomUUID()
   const created = await runtime.createTerminal(`id:${args.workspaceId}`, {
     surfaceOwner: false,
     deferMobileSessionPublish: true,
+    sessionId: id,
+    isNewSession: true,
+    tabId: id,
+    preAllocatedHandle: `term_${id}`,
     cwd,
     env: launch.env,
     envToDelete: [...HUMAN_BASH_ENV_KEYS_TO_DELETE],
@@ -294,10 +301,6 @@ export async function launchUserBashPty(
   })
   if (!created.ptyId) {
     throw new Error('User bash launch did not return a ptyId')
-  }
-  registerUserBashCapturePty(created.ptyId)
-  if (created.exitedBeforeSpawnReply === true) {
-    unregisterUserBashCapturePty(created.ptyId)
   }
   const base = { ptyId: created.ptyId, handle: created.handle, cwd, shell: launch.shell }
   if (created.exitedBeforeSpawnReply === true) {

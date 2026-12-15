@@ -8,6 +8,7 @@ import {
   worktreePtyBelongsToHost,
   type WorktreePtyHostFence
 } from '../../workspaces/removal/worktree-pty-host-fence'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 
 export type WorktreePtyCollectionRecord = Pick<
   RuntimePtyWorktreeRecord,
@@ -26,7 +27,7 @@ export function collectWorktreePtyIds(
 ): Set<string> {
   const ptyIds = new Set<string>()
   for (const leaf of leaves) {
-    if (!leaf.ptyId) {
+    if (!leaf.ptyId || isUserBashTerminalId(leaf.ptyId)) {
       continue
     }
     const record = ptysById.get(leaf.ptyId)
@@ -40,6 +41,7 @@ export function collectWorktreePtyIds(
   }
   for (const pty of ptysById.values()) {
     if (
+      !isUserBashTerminalId(pty.ptyId) &&
       ptyFiledIn(pty.worktreeId, worktreeId, list) &&
       !pty.worktreeInferredFromCwd &&
       (includeDisconnected || pty.connected) &&
