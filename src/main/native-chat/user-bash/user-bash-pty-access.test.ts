@@ -89,6 +89,37 @@ describe('user-bash capture pty access', () => {
     ).toThrow(HumanOnlyRpcForbiddenError)
   })
 
+  it('refuses a phone when a private id names an object key', () => {
+    expect(() =>
+      assertUserBashRpcTarget(
+        phoneCaller,
+        { resolveLiveLeafForHandle: () => null } as never,
+        'layout.apply',
+        { command: { type: 'renameTabs', workspace: 'ws-1', renames: { [PRIVATE_TAB]: 'x' } } }
+      )
+    ).toThrow(HumanOnlyRpcForbiddenError)
+  })
+
+  it('refuses a phone when a nested opaque handle resolves to a private run', () => {
+    expect(() =>
+      assertUserBashRpcTarget(
+        phoneCaller,
+        {
+          resolveLiveLeafForHandle: (handle: string) =>
+            handle === 'term_opaque' ? { ptyId: PRIVATE_TAB } : null
+        } as never,
+        'layout.apply',
+        {
+          command: {
+            type: 'renameTabs',
+            workspace: 'ws-1',
+            renames: [{ nested: { targetHandle: 'term_opaque' }, title: 'x' }]
+          }
+        }
+      )
+    ).toThrow(HumanOnlyRpcForbiddenError)
+  })
+
   it('refuses a phone when deeply nested ids name a private run', () => {
     expect(() =>
       assertUserBashRpcTarget(

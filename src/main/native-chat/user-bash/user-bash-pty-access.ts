@@ -24,9 +24,24 @@ export function assertHumanDesktopUserBashTerminalAccess(
   }
 }
 
-function hasDesktopOnlyTerminalIdentity(value: unknown, seen = new WeakSet<object>()): boolean {
+function namesPrivateTerminal(value: string, runtime?: OrcaRuntimeService): boolean {
+  if (isUserBashTerminalId(value)) {
+    return true
+  }
+  if (!runtime) {
+    return false
+  }
+  const resolved = resolveTerminalPtyId(runtime, value)
+  return resolved !== null && isUserBashTerminalId(resolved)
+}
+
+function hasDesktopOnlyTerminalIdentity(
+  value: unknown,
+  runtime: OrcaRuntimeService | undefined,
+  seen = new WeakSet<object>()
+): boolean {
   if (typeof value === 'string') {
-    return isUserBashTerminalId(value)
+    return namesPrivateTerminal(value, runtime)
   }
   if (!value || typeof value !== 'object') {
     return false
@@ -36,9 +51,17 @@ function hasDesktopOnlyTerminalIdentity(value: unknown, seen = new WeakSet<objec
   }
   seen.add(value)
   if (Array.isArray(value)) {
-    return value.some((entry) => hasDesktopOnlyTerminalIdentity(entry, seen))
+    return value.some((entry) => hasDesktopOnlyTerminalIdentity(entry, runtime, seen))
   }
-  return Object.values(value).some((entry) => hasDesktopOnlyTerminalIdentity(entry, seen))
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key === 'string' && namesPrivateTerminal(key, runtime)) {
+      return true
+    }
+    if (hasDesktopOnlyTerminalIdentity(Reflect.get(value, key), runtime, seen)) {
+      return true
+    }
+  }
+  return false
 }
 
 export function assertUserBashRpcTarget(
@@ -62,12 +85,12 @@ export function assertUserBashRpcTarget(
     }
   }
   if (
-    hasDesktopOnlyTerminalIdentity(params) ||
+    hasDesktopOnlyTerminalIdentity(params, runtime) ||
     (method === 'layout.apply' &&
       'command' in params &&
       params.command !== null &&
       typeof params.command === 'object' &&
-      hasDesktopOnlyTerminalIdentity(params.command))
+      hasDesktopOnlyTerminalIdentity(params.command, runtime))
   ) {
     requireHumanDesktopRpcCaller(context)
   }
