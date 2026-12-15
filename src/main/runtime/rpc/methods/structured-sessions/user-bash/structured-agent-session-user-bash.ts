@@ -21,6 +21,7 @@ import { structuredAgentSessionConversationFence } from '../../../../../native-c
 import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import { defineMethod, type RpcContext } from '../../../core'
 import { requireStructuredSessionHost as requireSessionHost } from '../creation/structured-agent-session-gate'
+import { unregisterUserBashCapturePty } from '../../../../../native-chat/user-bash/user-bash-pty-access'
 import { requireHumanDesktopRpcCaller } from './user-bash-gate'
 
 const USER_BASH_HOST_UNAVAILABLE_RE =
@@ -78,6 +79,22 @@ function isUserBashLaunchRefusal(error: unknown): boolean {
   return error instanceof Error && USER_BASH_HOST_UNAVAILABLE_RE.test(error.message)
 }
 
+async function readUserBashRecord(
+  host: StructuredAgentSessionHost,
+  sessionId: string,
+  runId: string
+): Promise<UserBashJournalRecord | undefined> {
+  const { journal } = await host.conversation(sessionId)
+  const { items } = await journal.reads.userBashItems()
+  for (const { body } of items) {
+    const record = userBashOf(body)
+    if (record?.runId === runId) {
+      return record
+    }
+  }
+  return undefined
+}
+
 async function completeUserBashRun(
   host: StructuredAgentSessionHost,
   runtime: OrcaRuntimeService,
@@ -86,52 +103,77 @@ async function completeUserBashRun(
   handle: string,
   capture: ReturnType<typeof attachUserBashCapture>
 ): Promise<void> {
+  let exitCode: number | null = null
+  let captured: Awaited<ReturnType<typeof capture.finish>> = null
   try {
     const waited = await runtime.waitForTerminal(handle, { condition: 'exit', timeoutMs: 5_000 })
-    const captured = await capture.finish(waited.exitCode)
+    exitCode = waited.exitCode
+    captured = await capture.finish(exitCode)
+  } catch (error) {
+    console.warn('[user-bash] failed to capture output on exit', { sessionId, runId, error })
+  } finally {
     capture.dispose()
-    if (!captured) {
-      return
-    }
-    const journal = (await host.conversation(sessionId)).journal
-    const snapshot = await journal.reads.userBashItems()
-    const current = snapshot.items.flatMap((item) => {
-      const record = item.body.kind === 'status' ? userBashOf(item.body) : null
-      return record?.runId === runId ? [record] : []
-    })[0]
-    if (!current || current.state === 'completed') {
-      return
-    }
+  }
+
+  const current = await readUserBashRecord(host, sessionId, runId)
+  if (current?.state === 'running') {
     await appendUserBashRecord(host, sessionId, {
       ...current,
       state: 'completed',
       completedAt: Date.now(),
-      exitCode: captured.exitCode,
-      output: captured.output,
-      spillPath: captured.spillPath,
-      ...(captured.usedAlternateScreen ? { usedAlternateScreen: true } : {})
+      exitCode,
+      ...(captured ? { output: captured.output, spillPath: captured.spillPath } : {}),
+      ...(captured?.usedAlternateScreen ? { usedAlternateScreen: true } : {})
     })
-  } catch (error) {
-    capture.dispose()
-    console.warn('[user-bash] failed to finalize a run on exit', { sessionId, runId, error })
   }
+  unregisterUserBashCapturePty(current?.ptyId ?? '')
 }
 
-function watchUserBashExit(
+async function recordRunningUserBash(
   host: StructuredAgentSessionHost,
   runtime: OrcaRuntimeService,
   sessionId: string,
-  runId: string,
-  ptyId: string,
-  handle: string,
-  capture: ReturnType<typeof attachUserBashCapture>
-): void {
-  const unsubscribe = runtime.subscribeToPtyExit(ptyId, () => {
-    unsubscribe()
-    void host.serialize(sessionId, () =>
-      completeUserBashRun(host, runtime, sessionId, runId, handle, capture)
-    )
-  })
+  record: UserBashJournalRecord,
+  handle: string
+): Promise<void> {
+  const exit = Promise.withResolvers<void>()
+  let capture: ReturnType<typeof attachUserBashCapture> | undefined
+  let unsubscribe: (() => void) | undefined
+  try {
+    capture = attachUserBashCapture(runtime, { ptyId: record.ptyId })
+    unsubscribe = runtime.subscribeToPtyExit(record.ptyId, exit.resolve)
+    await host.serialize(sessionId, () => appendUserBashRecord(host, sessionId, record))
+  } catch (error) {
+    unsubscribe?.()
+    capture?.dispose()
+    unregisterUserBashCapturePty(record.ptyId)
+    await runtime.closeTerminal(handle).catch((closeError: unknown) => {
+      console.warn('[user-bash] failed to close an unrecorded run', {
+        sessionId,
+        handle,
+        closeError
+      })
+    })
+    throw error
+  }
+
+  const finishCapture = capture
+  const stopWatching = unsubscribe
+  void exit.promise
+    .then(() => {
+      stopWatching()
+      return host.serialize(sessionId, () =>
+        completeUserBashRun(host, runtime, sessionId, record.runId, handle, finishCapture)
+      )
+    })
+    .catch((error: unknown) => {
+      finishCapture.dispose()
+      console.warn('[user-bash] failed to finalize a run on exit', {
+        sessionId,
+        runId: record.runId,
+        error
+      })
+    })
 }
 
 async function handleStartUserBash(
@@ -162,8 +204,7 @@ async function handleStartUserBash(
     }
     throw error
   }
-  const capture = attachUserBashCapture(ctx.runtime, { ptyId: launched.ptyId })
-  let record: UserBashJournalRecord = {
+  const record: UserBashJournalRecord = {
     runId,
     ptyId: launched.ptyId,
     command: params.command,
@@ -173,30 +214,21 @@ async function handleStartUserBash(
     startedAt
   }
   if (launched.status === 'completed') {
-    const snapshot = launched.snapshot ?? ''
-    const finalized = await snapshotCapture(snapshot)
-    capture.dispose()
-    record = {
-      ...record,
-      state: 'completed',
-      exitCode: launched.exitCode,
-      completedAt: startedAt,
-      output: finalized.output,
-      spillPath: finalized.spillPath,
-      ...(launched.isAlternateScreen ? { usedAlternateScreen: true } : {})
-    }
-  } else {
-    watchUserBashExit(
-      host,
-      ctx.runtime,
-      params.sessionId,
-      runId,
-      launched.ptyId,
-      launched.handle,
-      capture
+    const finalized = await snapshotCapture(launched.snapshot ?? '')
+    await host.serialize(params.sessionId, () =>
+      appendUserBashRecord(host, params.sessionId, {
+        ...record,
+        state: 'completed',
+        exitCode: launched.exitCode,
+        completedAt: Date.now(),
+        output: finalized.output,
+        spillPath: finalized.spillPath,
+        ...(launched.isAlternateScreen ? { usedAlternateScreen: true } : {})
+      })
     )
+  } else {
+    await recordRunningUserBash(host, ctx.runtime, params.sessionId, record, launched.handle)
   }
-  await host.serialize(params.sessionId, () => appendUserBashRecord(host, params.sessionId, record))
   return { runId, ptyId: launched.ptyId, handle: launched.handle, cwd: launched.cwd }
 }
 
@@ -207,30 +239,24 @@ async function handleExcludeUserBash(
   requireHumanDesktopRpcCaller(ctx)
   const host = requireSessionHost(ctx, params.sessionId)
   requireLocalSessionWorkspace(host, params.sessionId)
-  const journal = (await host.conversation(params.sessionId)).journal
-  const snapshot = await journal.reads.userBashItems()
-  const record = snapshot.items.flatMap((item) => {
-    const row = item.body.kind === 'status' ? userBashOf(item.body) : null
-    return row?.runId === params.runId ? [row] : []
-  })[0]
-  if (!record) {
-    throw agentSessionRefusalError(
-      'agent_session_operation_invalid',
-      { reason: 'requestMalformed' },
-      'agent_session_operation_invalid'
-    )
-  }
-  const excluded = params.excluded
-  if (record.excluded === excluded) {
-    return { runId: params.runId, excluded }
-  }
-  await host.serialize(params.sessionId, () =>
-    appendUserBashRecord(host, params.sessionId, {
-      ...record,
-      excluded: excluded || undefined
-    })
-  )
-  return { runId: params.runId, excluded }
+  const { sessionId, runId, excluded } = params
+  await host.serialize(sessionId, async () => {
+    const record = await readUserBashRecord(host, sessionId, runId)
+    if (!record) {
+      throw agentSessionRefusalError(
+        'agent_session_operation_invalid',
+        { reason: 'requestMalformed' },
+        'agent_session_operation_invalid'
+      )
+    }
+    if ((record.excluded === true) !== excluded) {
+      await appendUserBashRecord(host, sessionId, {
+        ...record,
+        excluded: excluded || undefined
+      })
+    }
+  })
+  return { runId, excluded }
 }
 
 export const STRUCTURED_AGENT_SESSION_USER_BASH_METHODS = [

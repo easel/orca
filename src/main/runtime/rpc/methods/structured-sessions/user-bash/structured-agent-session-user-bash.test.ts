@@ -15,6 +15,7 @@ import { DESKTOP_RPC_CALLER } from '../../../callers/rpc-caller-identity'
 import { RpcDispatcher } from '../../../dispatcher'
 import { setStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
 import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+import { StructuredAgentSessionTaskQueue } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-task-queue'
 import {
   call,
   clearStructuredHostStub,
@@ -54,41 +55,39 @@ const localLocation = {
   workspaceKind: 'git-worktree' as const
 }
 
-function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}): void {
-  const rows: { clientMessageId: string; body: ReturnType<typeof userBashBody> }[] = []
+function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}) {
+  const rows = new Map<string, ReturnType<typeof userBashBody>>()
+  const tasks = new StructuredAgentSessionTaskQueue()
   const conversation = vi.fn(async () => ({
     journal: {
       reads: {
         userBashItems: async () => ({
           sessionId: SESSION,
           cursor: { epoch: 'e1', sequence: 0 },
-          items: rows.map((row, index) => ({
-            itemId: `item:${index}`,
+          items: [...rows.entries()].map(([itemId, body], index) => ({
+            itemId,
             revision: 1,
             sequence: index + 1,
             observedAt: index + 1,
-            body: row.body
+            body
           })),
           submissions: []
         })
       },
       appendItem: vi.fn(async (_identity, body) => {
         if ('clientMessageId' in _identity) {
-          rows.push({ clientMessageId: _identity.clientMessageId, body })
+          rows.set(_identity.clientMessageId, body)
         }
       })
     }
   }))
-  const serialize = vi.fn(async (_sessionId: string, task: () => Promise<void> | void) => {
-    await task()
-  })
   setStructuredAgentSessionHost(
     Object.assign(hostStub(), {
       attentionReads: {
         sessionLocation: () => localLocation
       },
       conversation,
-      serialize,
+      serialize: tasks.serialize.bind(tasks),
       deps: {
         ...(hostStub() as unknown as StructuredAgentSessionHost).deps,
         store: {
@@ -99,6 +98,7 @@ function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}): void {
       ...overrides
     })
   )
+  return rows
 }
 
 const desktopClient = {
@@ -268,6 +268,50 @@ describe('structured-agent-session user bash RPC', () => {
         methods
       )
     ).resolves.toMatchObject({ ok: false })
+  })
+
+  it('preserves exit data when Exclude races finalization of an already-exited PTY', async () => {
+    const rows = warmHost()
+    const finishing = Promise.withResolvers<void>()
+    const capture = Promise.withResolvers<null>()
+    attachUserBashCapture.mockReturnValue({
+      dispose: () => {},
+      finish: () => {
+        finishing.resolve()
+        return capture.promise
+      }
+    })
+    const runtime = {
+      subscribeToPtyExit: (_ptyId: string, listener: () => void) => {
+        listener()
+        return () => {}
+      },
+      waitForTerminal: async () => ({ exitCode: 7 })
+    }
+    const started = await call(
+      'agentSession.startUserBash',
+      { sessionId: SESSION, command: 'pwd' },
+      desktopClient,
+      runtime,
+      methods
+    )
+    expect(started).toMatchObject({ ok: true })
+    const runId = [...rows.values()][0].userBash.runId
+    await finishing.promise
+    const excluded = call(
+      'agentSession.excludeUserBash',
+      { sessionId: SESSION, runId, excluded: true },
+      desktopClient,
+      runtime,
+      methods
+    )
+    capture.resolve(null)
+    await expect(excluded).resolves.toMatchObject({ ok: true })
+    expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({
+      state: 'completed',
+      exitCode: 7,
+      excluded: true
+    })
   })
 
   it('excludes an existing run without calling host.send', async () => {
