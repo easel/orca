@@ -60,7 +60,7 @@ const request = (method: string, params: unknown) => ({
 async function startWithPendingReveal() {
   const fixture = await setupMainOwnedWorkspace()
   const { runtime, bindPane, stopped } = fixture
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- Resolve the fixture's synthetic repository without Git.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: resolve the fixture's synthetic repository without Git.
   const workspaceLookup = runtime as unknown as {
     resolveWorkspaceSelector: () => Promise<{ id: string; repoId: string; path: string }>
   }
@@ -93,7 +93,7 @@ async function startWithPendingReveal() {
   })
   const revealing = Promise.withResolvers<string>()
   const reveal = Promise.withResolvers<void>()
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- The fixture only needs the reveal relay.
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the fixture only needs the reveal relay.
   runtime.setNotifier({
     revealTerminalSession: async (_id, options) => {
       revealing.resolve(options.ptyId)

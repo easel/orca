@@ -81,7 +81,7 @@ it('rehydrates a running journal row so the dock returns after remount', () => {
           cwd: '/repo',
           state: 'running',
           exitCode: null,
-          startedAt: Date.now()
+          startedAt: 1_700_000_000_000
         })
       ],
       onError: vi.fn()

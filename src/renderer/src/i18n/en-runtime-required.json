@@ -2481,6 +2481,14 @@
         "task": "Background task",
         "workflow": "Background workflow"
       },
+      "bash": {
+        "cleared": "Arrived before the chat was cleared. It won't go to the agent.",
+        "completed": "completed",
+        "excluded": "Excluded from agent context",
+        "notRead": "This hasn't been sent to the agent yet.",
+        "read": "Sent with your next message.",
+        "running": "running"
+      },
       "botContext": {
         "memory": "Memory edited outside this chat",
         "soul": "Updated soul applied"
