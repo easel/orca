@@ -51,6 +51,24 @@ function mockState(
 }
 
 describe('resolveMultiplexSubscribePty user-bash gate', () => {
+  it('refuses by private handle before resolving a stale leaf', () => {
+    const handle = `term_${USER_BASH_TERMINAL_ID_PREFIX}stale`
+    const state = mockState(() => {
+      throw new Error('stale')
+    })
+    const request = {
+      streamId: 2,
+      terminal: handle,
+      client: { id: 'mobile-1', type: 'mobile' as const },
+      viewport: { cols: 80, rows: 24 }
+    } as MultiplexSubscribeRequest
+
+    expect(resolveMultiplexSubscribePty(state, request)).toBeNull()
+
+    expect(state.errors).toEqual([{ streamId: 2, message: 'forbidden' }])
+    expect(state.emitted).toEqual([{ type: 'end', streamId: 2 }])
+  })
+
   it('refuses by handle before mounting an unconnected private run', async () => {
     const handle = `term_${USER_BASH_TERMINAL_ID_PREFIX}pending`
     const state = mockState(() => ({ ptyId: null }))

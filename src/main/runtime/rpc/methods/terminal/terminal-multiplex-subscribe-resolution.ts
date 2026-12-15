@@ -52,6 +52,12 @@ export function resolveMultiplexSubscribePty(
   state.detachStream(request.streamId, null)
   state.cancelPendingPtyWaits(request.streamId)
 
+  if (isUserBashTerminalId(request.terminal) && !state.allowUserBash) {
+    state.sendStreamError(request.streamId, 'forbidden')
+    emit({ type: 'end', streamId: request.streamId })
+    return null
+  }
+
   let leaf: { ptyId: string | null } | null
   try {
     // Never bind stale handles to a pane's replacement PTY (#7718).
@@ -61,10 +67,7 @@ export function resolveMultiplexSubscribePty(
     emit({ type: 'end', streamId: request.streamId })
     return null
   }
-  if (
-    (isUserBashTerminalId(request.terminal) || isUserBashTerminalId(leaf?.ptyId)) &&
-    !state.allowUserBash
-  ) {
+  if (isUserBashTerminalId(leaf?.ptyId) && !state.allowUserBash) {
     state.sendStreamError(request.streamId, 'forbidden')
     emit({ type: 'end', streamId: request.streamId })
     return null
