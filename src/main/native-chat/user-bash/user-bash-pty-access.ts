@@ -24,23 +24,21 @@ export function assertHumanDesktopUserBashTerminalAccess(
   }
 }
 
-const terminalIdentityFields = ['tabId', 'paneKey', 'ptyId', 'newTabId', 'newEntityId'] as const
-const terminalIdentityLists = ['tabIds', 'expectedPtyIds'] as const
-
-function hasDesktopOnlyTerminalIdentity(params: object): boolean {
-  return (
-    terminalIdentityFields.some((key) => {
-      const value: unknown = Reflect.get(params, key)
-      return typeof value === 'string' && isUserBashTerminalId(value)
-    }) ||
-    terminalIdentityLists.some((key) => {
-      const values: unknown = Reflect.get(params, key)
-      return (
-        Array.isArray(values) &&
-        values.some((value: unknown) => typeof value === 'string' && isUserBashTerminalId(value))
-      )
-    })
-  )
+function hasDesktopOnlyTerminalIdentity(value: unknown, seen = new WeakSet<object>()): boolean {
+  if (typeof value === 'string') {
+    return isUserBashTerminalId(value)
+  }
+  if (!value || typeof value !== 'object') {
+    return false
+  }
+  if (seen.has(value)) {
+    return false
+  }
+  seen.add(value)
+  if (Array.isArray(value)) {
+    return value.some((entry) => hasDesktopOnlyTerminalIdentity(entry, seen))
+  }
+  return Object.values(value).some((entry) => hasDesktopOnlyTerminalIdentity(entry, seen))
 }
 
 export function assertUserBashRpcTarget(

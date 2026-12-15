@@ -1,7 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { HumanOnlyRpcForbiddenError } from '../../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
 import { DESKTOP_RPC_CALLER } from '../../runtime/rpc/callers/rpc-caller-identity'
-import { assertHumanDesktopUserBashTerminalAccess } from './user-bash-pty-access'
+import { USER_BASH_TERMINAL_ID_PREFIX } from '../../../shared/native-chat/user-bash/user-bash-terminal-id'
+import {
+  assertHumanDesktopUserBashTerminalAccess,
+  assertUserBashRpcTarget
+} from './user-bash-pty-access'
+
+const PRIVATE_TAB = `${USER_BASH_TERMINAL_ID_PREFIX}nested`
+const phoneCaller = {
+  caller: { kind: 'paired-device' as const, deviceId: 'phone-1' },
+  clientKind: 'runtime' as const,
+  clientId: 'mobile',
+  connectionId: 'mobile:1:1'
+}
 
 describe('user-bash capture pty access', () => {
   it('tracks capture PTYs and refuses non-desktop terminal access', () => {
@@ -34,5 +46,63 @@ describe('user-bash capture pty access', () => {
         'handle-capture'
       )
     ).not.toThrow()
+  })
+
+  it.each([
+    ['session.tabs.move', { worktree: 'id:ws-1', sourceTabId: PRIVATE_TAB, targetTabId: 'tab-1' }],
+    [
+      'layout.apply',
+      {
+        command: {
+          type: 'moveTabs',
+          workspace: 'ws-1',
+          toGroupId: 'group-1',
+          moves: [{ tabId: PRIVATE_TAB, index: 0 }]
+        }
+      }
+    ],
+    [
+      'terminal.adoptOrphans',
+      {
+        worktree: 'id:ws-1',
+        expectedTopologyRevision: 0,
+        claims: [
+          {
+            tabId: PRIVATE_TAB,
+            ptyId: 'pty-1',
+            terminal: 'term-1',
+            leafId: 'leaf-1',
+            incarnationId: 'inc-1'
+          }
+        ]
+      }
+    ],
+    ['terminal.split', { pane: { worktreeId: 'ws-1', tabId: PRIVATE_TAB, leafId: 'leaf-1' } }]
+  ])('refuses a phone when nested ids name a private run on %s', (method, params) => {
+    expect(() =>
+      assertUserBashRpcTarget(
+        phoneCaller,
+        { resolveLiveLeafForHandle: () => null } as never,
+        method,
+        params
+      )
+    ).toThrow(HumanOnlyRpcForbiddenError)
+  })
+
+  it('refuses a phone when deeply nested ids name a private run', () => {
+    expect(() =>
+      assertUserBashRpcTarget(
+        phoneCaller,
+        { resolveLiveLeafForHandle: () => null } as never,
+        'layout.apply',
+        {
+          command: {
+            type: 'renameTabs',
+            workspace: 'ws-1',
+            renames: [{ nested: { targetTabId: PRIVATE_TAB }, title: 'x' }]
+          }
+        }
+      )
+    ).toThrow(HumanOnlyRpcForbiddenError)
   })
 })
