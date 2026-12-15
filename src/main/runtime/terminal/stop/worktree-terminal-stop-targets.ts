@@ -29,9 +29,15 @@ export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaR
   abstract assertAgentSleepAdmitted(ptyId: string): void
 
   async stopUnrecordedUserBashPty(ptyId: string): Promise<boolean> {
-    return (
-      isUserBashTerminalId(ptyId) && ((await this.ptyController?.stopAndWait?.(ptyId)) ?? false)
-    )
+    if (!isUserBashTerminalId(ptyId)) {
+      return false
+    }
+    if (this.ptyController?.stopAndWait) {
+      if (await this.ptyController.stopAndWait(ptyId)) {
+        return true
+      }
+    }
+    return Boolean(this.ptyController?.kill(ptyId))
   }
 
   async stopExactTerminalsForWorktree(
