@@ -64,6 +64,7 @@ import {
   NativeChatWorkerApprovalTimeline,
   nativeChatWorkerApprovalParty
 } from './worker-approvals/NativeChatWorkerApprovals'
+import { NativeChatUserBashContext } from './user-bash/NativeChatUserBashRow'
 import { useNativeChatStructuredSessionUserBash } from './use-native-chat-structured-session-user-bash'
 
 export function NativeChatStructuredSession(props: Omit<NativeChatStructuredViewProps, 'mode'>) {
@@ -199,7 +200,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
   const {
     transport,
     dock: userBashDock,
-    Provider: UserBashProvider
+    userBashContextValue
   } = useNativeChatStructuredSessionUserBash({
     sessionId: props.sessionId,
     target: props.target,
@@ -257,7 +258,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
   }
   return (
     <NativeChatAntigravityAuthProvider target={install.antigravityAuth}>
-      <UserBashProvider>
+      <NativeChatUserBashContext.Provider value={userBashContextValue}>
         <NativeChatSlackMirrorContext.Provider value={slackMirror}>
           <NativeChatSurface surface={surface} working={controller.isWorking} className="relative">
             <NativeChatSubagentSheetLayer {...subagents.layer}>
@@ -386,7 +387,7 @@ export function NativeChatStructuredSession(props: Omit<NativeChatStructuredView
             <NativeChatRewindDialogHost controller={controller.rewind.dialogController} />
           </NativeChatSurface>
         </NativeChatSlackMirrorContext.Provider>
-      </UserBashProvider>
+      </NativeChatUserBashContext.Provider>
     </NativeChatAntigravityAuthProvider>
   )
 }

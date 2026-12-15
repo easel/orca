@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode
 } from 'react'
@@ -47,13 +48,19 @@ export function useNativeChatUserBashSession(args: {
 }): {
   excludeContext: NativeChatUserBashContextValue
   wrapComposerTransport: (
-    transport: NativeChatStructuredComposerTransport | undefined
-  ) => NativeChatStructuredComposerTransport | undefined
+    transport: NativeChatStructuredComposerTransport
+  ) => NativeChatStructuredComposerTransport
   dock: ReactNode
 } {
   const { sessionId, target, journalItems, onError } = args
   const bashLocalOnly = target.kind === 'local'
   const [activeUserBash, setActiveUserBash] = useState<ActiveUserBashRun | null>(null)
+  const activeUserBashRef = useRef(activeUserBash)
+  activeUserBashRef.current = activeUserBash
+
+  const clearActiveUserBash = useCallback((runId: string) => {
+    setActiveUserBash((current) => (current?.runId === runId ? null : current))
+  }, [])
 
   const exclude = useCallback(
     async (runId: string, excluded: boolean) => {
@@ -88,6 +95,28 @@ export function useNativeChatUserBashSession(args: {
   )
 
   useEffect(() => {
+    if (!bashLocalOnly || activeUserBash !== null) {
+      return
+    }
+    for (const item of journalItems) {
+      if (item.body.kind !== 'status') {
+        continue
+      }
+      const record = userBashOf(item.body)
+      if (record?.state === 'running') {
+        setActiveUserBash({
+          runId: record.runId,
+          ptyId: record.ptyId,
+          command: record.command,
+          startedAt: record.startedAt,
+          target
+        })
+        return
+      }
+    }
+  }, [activeUserBash, bashLocalOnly, journalItems, target])
+
+  useEffect(() => {
     if (!activeUserBash) {
       return
     }
@@ -104,15 +133,22 @@ export function useNativeChatUserBashSession(args: {
   }, [activeUserBash, journalItems])
 
   const wrapComposerTransport = useCallback(
-    (
-      transport: NativeChatStructuredComposerTransport | undefined
-    ): NativeChatStructuredComposerTransport | undefined => {
-      if (!transport || !bashLocalOnly) {
+    (transport: NativeChatStructuredComposerTransport): NativeChatStructuredComposerTransport => {
+      if (!bashLocalOnly) {
         return transport
       }
       return {
         ...transport,
         runUserBash: async (command: string) => {
+          if (activeUserBashRef.current) {
+            transport.onError(
+              translate(
+                'components.native-chat.bash.alreadyRunning',
+                'A shell command is already running.'
+              )
+            )
+            throw new Error('user-bash-already-running')
+          }
           try {
             const result = await callStructuredAgentSession<{
               runId: string
@@ -129,6 +165,9 @@ export function useNativeChatUserBashSession(args: {
               target
             })
           } catch (error) {
+            if (error instanceof Error && error.message === 'user-bash-already-running') {
+              throw error
+            }
             const message =
               error instanceof RuntimeRpcCallError
                 ? error.message
@@ -139,6 +178,7 @@ export function useNativeChatUserBashSession(args: {
                       'Could not start the shell command.'
                     )
             transport.onError(message)
+            throw error instanceof Error ? error : new Error(message)
           }
         }
       }
@@ -148,7 +188,11 @@ export function useNativeChatUserBashSession(args: {
 
   const dock =
     activeUserBash && bashLocalOnly ? (
-      <NativeChatUserBashDock run={activeUserBash} onExited={() => {}} />
+      <NativeChatUserBashDock
+        run={activeUserBash}
+        onExited={() => clearActiveUserBash(activeUserBash.runId)}
+        onDismiss={() => clearActiveUserBash(activeUserBash.runId)}
+      />
     ) : null
 
   return { excludeContext, wrapComposerTransport, dock }

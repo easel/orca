@@ -1,6 +1,6 @@
 import { FitAddon } from '@xterm/addon-fit'
-import { useEffect, useLayoutEffect, useRef } from 'react'
-import { Square, SquareTerminal } from 'lucide-react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Square, SquareTerminal, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { composeActiveTerminalTheme } from '@/components/terminal-pane/appearance/terminal-appearance'
 import { createIpcPtyTransport } from '@/components/terminal-pane/pty-transport/ipc/pty-transport'
@@ -48,10 +48,12 @@ export type ActiveUserBashRun = {
 
 export function NativeChatUserBashDock({
   run,
-  onExited
+  onExited,
+  onDismiss
 }: {
   run: ActiveUserBashRun
   onExited: () => void
+  onDismiss: () => void
 }): React.JSX.Element {
   const t = useTranslate()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -66,13 +68,17 @@ export function NativeChatUserBashDock({
   const settingsRef = useRef(settings)
   const macOptionAsAltRef = useRef(macOptionAsAlt)
   const onExitedRef = useRef(onExited)
+  const onDismissRef = useRef(onDismiss)
+  const [ptyLive, setPtyLive] = useState(false)
   useLayoutEffect(() => {
     settingsRef.current = settings
     macOptionAsAltRef.current = macOptionAsAlt
     onExitedRef.current = onExited
-  }, [settings, macOptionAsAlt, onExited])
+    onDismissRef.current = onDismiss
+  }, [settings, macOptionAsAlt, onExited, onDismiss])
 
   useEffect(() => {
+    setPtyLive(false)
     const container = containerRef.current
     if (!container || run.target.kind !== 'local') {
       return
@@ -152,15 +158,28 @@ export function NativeChatUserBashDock({
               standalone?.write(data, { live: false })
             },
             onConnect: () => {
+              if (!disposed) {
+                setPtyLive(true)
+              }
               resize()
               terminal?.focus()
             },
+            onWriteUnavailable: () => {
+              if (!disposed) {
+                setPtyLive(false)
+              }
+            },
             onExit: () => {
+              if (!disposed) {
+                setPtyLive(false)
+              }
               onExitedRef.current()
             }
           }
         })
         terminal.focus()
+      } else if (!disposed) {
+        setPtyLive(false)
       }
     }
 
@@ -220,16 +239,29 @@ export function NativeChatUserBashDock({
             <span className="text-chat-foreground-faint">$</span> {run.command}
           </span>
           <span className="shrink-0 tabular-nums">{formatNativeChatDuration(elapsed, t)}</span>
-          <Button
-            type="button"
-            variant="composer-secondary"
-            size="xs"
-            onClick={stop}
-            className="shrink-0"
-          >
-            <Square className="mr-1 size-3 fill-current" />
-            {t('components.native-chat.bash.stop', 'Stop (Ctrl-C)')}
-          </Button>
+          {ptyLive ? (
+            <Button
+              type="button"
+              variant="composer-secondary"
+              size="xs"
+              onClick={stop}
+              className="shrink-0"
+            >
+              <Square className="mr-1 size-3 fill-current" />
+              {t('components.native-chat.bash.stop', 'Stop (Ctrl-C)')}
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="composer-secondary"
+              size="xs"
+              onClick={() => onDismissRef.current()}
+              className="shrink-0"
+            >
+              <X className="mr-1 size-3" />
+              {t('components.native-chat.bash.dismiss', 'Dismiss')}
+            </Button>
+          )}
         </div>
         <div
           ref={containerRef}

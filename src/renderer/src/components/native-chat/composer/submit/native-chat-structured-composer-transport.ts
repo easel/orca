@@ -94,7 +94,7 @@ export type NativeChatStructuredComposerTransport = {
   /** Present only where this chat can fork; `run` answers with a notice when it didn't fork. */
   fork?: { run: () => string | null }
   /** Human-only local Bash Mode: one-shot shell command from the composer. */
-  runUserBash?: (cmd: string) => Promise<void> | void
+  runUserBash?: (cmd: string) => Promise<void>
   onError: (message: string | null, detail?: NativeChatComposerErrorDetail) => void
   /** A local send: brings the latest into view at the press, not when the host answers. */
   onSubmitted?: () => void
@@ -185,12 +185,12 @@ export function submitComposerGoal(args: {
 }
 
 /** Explicit composer submit for Bash Mode; callers still gate on runUserBash being set. */
-export function submitComposerUserBash(
+export async function submitComposerUserBash(
   transport: Pick<NativeChatStructuredComposerTransport, 'runUserBash' | 'onSubmitted' | 'onError'>,
   command: string,
   imageCount: number,
   clearDraft: () => void
-): boolean {
+): Promise<boolean> {
   if (command === '') {
     return true
   }
@@ -204,8 +204,12 @@ export function submitComposerUserBash(
     return true
   }
   transport.onSubmitted?.()
-  void transport.runUserBash!(command)
-  clearDraft()
-  transport.onError?.(null)
+  try {
+    await transport.runUserBash!(command)
+    clearDraft()
+    transport.onError?.(null)
+  } catch {
+    // Start failed or a second run was refused; the draft stays as-is.
+  }
   return true
 }

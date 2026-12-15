@@ -3,7 +3,7 @@ import type { AgentJournalRenderItem } from '../../../../shared/agent-session/jo
 import type { RuntimeClientTarget } from '../../../../shared/remote-runtime/host-catalog/runtime-client-target'
 import type { NativeChatStructuredComposerTransport } from './composer/submit/native-chat-structured-composer-transport'
 import {
-  NativeChatUserBashContext,
+  type NativeChatUserBashContextValue,
   useNativeChatUserBashSession
 } from './user-bash/NativeChatUserBashRow'
 
@@ -16,17 +16,12 @@ export function useNativeChatStructuredSessionUserBash(args: {
 }): {
   transport: NativeChatStructuredComposerTransport
   dock: ReactNode
-  Provider: ({ children }: { children: ReactNode }) => React.JSX.Element
+  userBashContextValue: NativeChatUserBashContextValue
 } {
   const bash = useNativeChatUserBashSession(args)
-  const Provider = ({ children }: { children: ReactNode }) => (
-    <NativeChatUserBashContext.Provider value={bash.excludeContext}>
-      {children}
-    </NativeChatUserBashContext.Provider>
-  )
   return {
-    transport: bash.wrapComposerTransport(args.baseTransport) ?? args.baseTransport,
+    transport: bash.wrapComposerTransport(args.baseTransport),
     dock: bash.dock,
-    Provider
+    userBashContextValue: bash.excludeContext
   }
 }

@@ -35,6 +35,7 @@ import {
   resolveNativeChatPastedText
 } from '../../paste/native-chat-composer-pasted-text-references'
 import { parseComposerBashCommand } from '../../../../../../shared/native-chat/input/composer/native-chat-composer-autocomplete'
+import { nativeChatComposerBashUnsupportedNotice } from './native-chat-composer-bash-notice'
 
 export type { NativeChatComposerBashMode }
 
@@ -184,21 +185,6 @@ export function useNativeChatComposerSubmit(args: {
 
   const send = useCallback(
     (intent?: NativeChatComposerSendIntent) => {
-      if (
-        bashActive &&
-        structuredTransport?.runUserBash &&
-        submitComposerUserBash(
-          structuredTransport,
-          bashParsed.command,
-          imageAttachments.length,
-          () => {
-            setDraft('')
-            setCaret(0)
-          }
-        )
-      ) {
-        return
-      }
       if (orcaCommands?.consume(draft)) {
         return
       }
@@ -216,6 +202,33 @@ export function useNativeChatComposerSubmit(args: {
         return
       }
       if (nativeChatImagesHoldSend(imageAttachments)) {
+        return
+      }
+      if (bashActive && structuredTransport?.runUserBash) {
+        if (disabled) {
+          return
+        }
+        if (structuredTransport.sendBlockedReason) {
+          structuredTransport.onError(structuredTransport.sendBlockedReason)
+          return
+        }
+        void submitComposerUserBash(
+          structuredTransport,
+          bashParsed.command,
+          imageAttachments.length,
+          () => {
+            setDraft('')
+            setCaret(0)
+          }
+        )
+        return
+      }
+      if (
+        bashParsed.active &&
+        structuredTransport &&
+        structuredTransport.runUserBash === undefined
+      ) {
+        structuredTransport.onError(nativeChatComposerBashUnsupportedNotice())
         return
       }
       if (threadGoal && structuredTransport && isBareStructuredAgentSessionGoalCommand(draft)) {
@@ -241,6 +254,7 @@ export function useNativeChatComposerSubmit(args: {
     [
       active,
       bashActive,
+      bashParsed.active,
       bashParsed.command,
       submitEmpty,
       orcaCommands,
