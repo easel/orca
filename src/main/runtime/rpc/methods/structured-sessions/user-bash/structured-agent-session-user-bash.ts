@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '../../../../../../shared/agent-session/journal/agent-session-journal-types'
 import { agentSessionRefusalError } from '../../../../../../shared/agent-session/failures/agent-session-wire-refusals'
 import { isNativeLocalLocation } from '../../../../../../shared/execution-host/execution-host'
@@ -114,16 +115,34 @@ async function completeUserBashRun(
     capture.dispose()
   }
 
-  const current = await readUserBashRecord(host, sessionId, runId)
-  if (current?.state === 'running') {
-    await appendUserBashRecord(host, sessionId, {
-      ...current,
-      state: 'completed',
-      completedAt: Date.now(),
-      exitCode,
-      ...(captured ? { output: captured.output, spillPath: captured.spillPath } : {}),
-      ...(captured?.usedAlternateScreen ? { usedAlternateScreen: true } : {})
-    })
+  const completedAt = Date.now()
+  let retryMs = 100
+  for (;;) {
+    try {
+      await host.serialize(sessionId, async () => {
+        const current = await readUserBashRecord(host, sessionId, runId)
+        if (current?.state === 'running') {
+          await appendUserBashRecord(host, sessionId, {
+            ...current,
+            state: 'completed',
+            completedAt,
+            exitCode,
+            ...(captured ? { output: captured.output, spillPath: captured.spillPath } : {}),
+            ...(captured?.usedAlternateScreen ? { usedAlternateScreen: true } : {})
+          })
+        }
+      })
+      return
+    } catch (error) {
+      if (retryMs === 100) {
+        console.warn('[user-bash] retrying the exit record', { sessionId, runId, error })
+      }
+      if (!host.deps.store.getConversation(sessionId)) {
+        return
+      }
+      await delay(retryMs, undefined, { ref: false })
+      retryMs = Math.min(retryMs * 2, 30_000)
+    }
   }
 }
 
@@ -144,13 +163,20 @@ async function recordRunningUserBash(
   } catch (error) {
     unsubscribe?.()
     capture?.dispose()
-    await runtime.closeTerminal(handle).catch((closeError: unknown) => {
-      console.warn('[user-bash] failed to close an unrecorded run', {
-        sessionId,
-        handle,
-        closeError
-      })
-    })
+    const closed = await runtime.closeTerminal(handle).catch(() => null)
+    if (!closed?.ptyKilled) {
+      try {
+        if (!(await runtime.stopUnrecordedUserBashPty(record.ptyId))) {
+          throw new Error('PTY exit could not be confirmed')
+        }
+      } catch (closeError) {
+        console.warn('[user-bash] failed to close an unrecorded run', {
+          sessionId,
+          handle,
+          closeError
+        })
+      }
+    }
     throw error
   }
 
@@ -159,9 +185,7 @@ async function recordRunningUserBash(
   void exit.promise
     .then(() => {
       stopWatching()
-      return host.serialize(sessionId, () =>
-        completeUserBashRun(host, runtime, sessionId, record.runId, handle, finishCapture)
-      )
+      return completeUserBashRun(host, runtime, sessionId, record.runId, handle, finishCapture)
     })
     .catch((error: unknown) => {
       finishCapture.dispose()

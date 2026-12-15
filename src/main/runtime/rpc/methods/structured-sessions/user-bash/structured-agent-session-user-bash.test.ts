@@ -55,7 +55,10 @@ const localLocation = {
   workspaceKind: 'git-worktree' as const
 }
 
-function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}) {
+function warmHost(
+  overrides: Partial<StructuredAgentSessionHost> = {},
+  beforeAppend?: (body: ReturnType<typeof userBashBody>) => void
+) {
   const rows = new Map<string, ReturnType<typeof userBashBody>>()
   const tasks = new StructuredAgentSessionTaskQueue()
   const conversation = vi.fn(async () => ({
@@ -75,6 +78,7 @@ function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}) {
         })
       },
       appendItem: vi.fn(async (_identity, body) => {
+        beforeAppend?.(body)
         if ('clientMessageId' in _identity) {
           rows.set(_identity.clientMessageId, body)
         }
@@ -307,11 +311,73 @@ describe('structured-agent-session user bash RPC', () => {
     )
     capture.resolve(null)
     await expect(excluded).resolves.toMatchObject({ ok: true })
-    expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({
-      state: 'completed',
-      exitCode: 7,
-      excluded: true
+    await vi.waitFor(() =>
+      expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({
+        state: 'completed',
+        exitCode: 7,
+        excluded: true
+      })
+    )
+  })
+
+  it('finishes the durable row after a failed exit update', async () => {
+    const firstCompletion = Promise.withResolvers<void>()
+    let failed = false
+    const rows = warmHost({}, (body) => {
+      if (body.userBash.state === 'completed' && !failed) {
+        failed = true
+        firstCompletion.resolve()
+        throw new Error('journal temporarily unavailable')
+      }
     })
+    const exited = Promise.withResolvers<() => void>()
+    const runtime = {
+      subscribeToPtyExit: (_ptyId: string, listener: () => void) => {
+        exited.resolve(listener)
+        return () => {}
+      },
+      waitForTerminal: async () => ({ exitCode: 23 })
+    }
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd' },
+        desktopClient,
+        runtime,
+        methods
+      )
+    ).resolves.toMatchObject({ ok: true })
+    const notifyExit = await exited.promise
+    notifyExit()
+    await firstCompletion.promise
+    await vi.waitFor(() =>
+      expect([...rows.values()][0]?.userBash).toMatchObject({ state: 'completed', exitCode: 23 })
+    )
+  })
+
+  it('stops the exact PTY when the journal fails and closing the surface cannot confirm exit', async () => {
+    const rows = warmHost({}, () => {
+      throw new Error('start record unavailable')
+    })
+    const stopped: string[] = []
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd' },
+        desktopClient,
+        {
+          ...runtimeOverrides,
+          closeTerminal: async () => ({ ptyKilled: false }),
+          stopUnrecordedUserBashPty: async (ptyId: string) => {
+            stopped.push(ptyId)
+            return true
+          }
+        },
+        methods
+      )
+    ).resolves.toMatchObject({ ok: false })
+    expect(rows.size).toBe(0)
+    expect(stopped).toEqual(['pty-1'])
   })
 
   it('excludes an existing run without calling host.send', async () => {
