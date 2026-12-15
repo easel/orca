@@ -121,6 +121,7 @@ export async function killAllProcessesForWorktree(
         sweeps.track(() =>
           deps.runtime!.stopTerminalsForWorktree(worktreeId, {
             list: 'every',
+            includeOwnedUserBash: true,
             deadline,
             stopPty,
             ...(deps.resolvedWorktreeId ? { resolvedWorktreeId: deps.resolvedWorktreeId } : {}),

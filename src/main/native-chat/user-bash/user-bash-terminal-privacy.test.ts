@@ -293,11 +293,28 @@ describe.skipIf(process.platform === 'win32')('user bash privacy during desktop 
     }
   })
 
-  it('keeps a private run out of the phone close-all sweep', async () => {
-    const reply = await rig.dispatcher.dispatch(request('terminal.closeAll', { worktree }), phone)
+  it.each([
+    ['terminal.stop', {}],
+    ['terminal.closeAll', {}]
+  ])('keeps a private run out of the phone %s sweep', async (method, params) => {
+    const reply = await rig.dispatcher.dispatch(request(method, { worktree, ...params }), phone)
     expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true })
     expect(rig.stopped).toContain(PTY_A)
     expect(rig.stopped).not.toContain(rig.ptyId)
+  })
+
+  it('stops a private run in the local desktop terminal.stop sweep', async () => {
+    const reply = await rig.dispatcher.dispatch(
+      request('terminal.stop', { worktree }),
+      desktopRuntimeDispatchOptions(
+        'desktop-renderer:42:1',
+        new AbortController().signal,
+        'terminal.stop'
+      )
+    )
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true })
+    expect(rig.stopped).toContain(PTY_A)
+    expect(rig.stopped).toContain(rig.ptyId)
   })
 
   it('stops a private run in the local desktop close-all sweep', async () => {

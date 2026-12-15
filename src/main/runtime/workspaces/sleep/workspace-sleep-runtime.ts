@@ -8,12 +8,9 @@ import {
   type RecipeVmState,
   type VmOperation
 } from './recipe-vm-operations'
-import type { RuntimeWorktreeTerminalSleepResult } from '../../../../shared/terminal/runtime/runtime-terminal-contracts'
 import type { EphemeralVmRuntimeRecord } from '../../../../shared/remote-runtime/ephemeral-vm-store/ephemeral-vm-runtimes'
-import type { SleepingAgentSessionRecord } from '../../../../shared/agent-session/lifecycle/agent-session-resume'
 import { toRuntimeExecutionHostId } from '../../../../shared/execution-host/execution-host'
 import type {
-  WorkspaceSleepNotice,
   WorkspaceSleepOutcome,
   WorkspaceSleepRequest
 } from '../../../../shared/workspace/lifecycle/workspace-sleep'
@@ -23,10 +20,10 @@ import type { WorkspaceSleepDeps, WorkspaceSleepQueue } from './workspace-sleep-
 import { sleepWorkspaces } from './workspace-sleep-batch'
 import type { WorkspaceChatStopAdmission } from '../../../native-chat/agent-session-wire/termination/structured-agent-session-workspace-sleep'
 import type { WorkspaceSleepPlatform } from './workspace-sleep-platform'
-import type { LaunchHostRepo } from '../catalog/worktree-launch-host-repo'
-import type { WorkspaceLifecycleQueue } from '../lifecycle/workspace-lifecycle-queue'
 import { WORKSPACE_DELETED_ERROR } from '../lifecycle/workspace-lifecycle-command'
-import type { RestoredPane, StartedPty } from '../../terminal/recovery/restored-pane-start'
+import type { RestoredPane } from '../../terminal/recovery/restored-pane-start'
+import type { WorkspaceSleepRuntime } from './workspace-sleep-runtime-types'
+export type { WorkspaceSleepRuntime } from './workspace-sleep-runtime-types'
 import {
   explicitKey,
   observeTerminals,
@@ -34,31 +31,6 @@ import {
   runWorkspaceLifecycleCommand,
   workspaceLifecycleKey
 } from '../lifecycle/workspace-lifecycle-commands'
-
-export type WorkspaceSleepRuntime = {
-  readonly workspaceLifecycle: WorkspaceLifecycleQueue | null
-  readonly workspaceSleepPlatform: WorkspaceSleepPlatform | null
-  listRepos: () => readonly LaunchHostRepo[]
-  showManagedWorktree: (
-    selector: string
-  ) => Promise<{ id: string; repoId: string; hostId?: string | null }>
-  listTerminals: (
-    selector: string,
-    limit: number,
-    opts: { requireFreshPtyLiveness?: boolean }
-  ) => Promise<unknown>
-  sleepTerminalsForWorktree: (selector: string) => Promise<RuntimeWorktreeTerminalSleepResult>
-  ensureStructuredAgentSessionHost: () => Promise<void>
-  notifyWorkspaceSleep: (notice: WorkspaceSleepNotice) => void
-  wakeRecordsForWorktree: (worktreeId: string) => SleepingAgentSessionRecord[]
-  resumeSleptWorkspaceAgents: (worktreeId: string) => Promise<void>
-  ensureRestoredPaneStarted: (
-    pane: RestoredPane,
-    trigger?: { automatic?: boolean }
-  ) => Promise<StartedPty | null>
-  /** The window's wake of its own completed-agent hibernation, which main does not hold. */
-  wakeWindowHibernatedAgents: (worktreeId: string) => void
-}
 
 /** The paired server's answer, as a call that throws its refusal with the code kept. */
 function environmentCall(platform: WorkspaceSleepPlatform | null, environmentId: string) {
@@ -284,7 +256,8 @@ export class WorkspaceSleepCoordinator {
     const platform = runtime.workspaceSleepPlatform
     return {
       notify: (notice) => runtime.notifyWorkspaceSleep(notice),
-      sleepOwnTerminals: (worktreeId) => runtime.sleepTerminalsForWorktree(`id:${worktreeId}`),
+      sleepOwnTerminals: (worktreeId) =>
+        runtime.sleepTerminalsForWorktree(`id:${worktreeId}`, { includeOwnedUserBash: true }),
       callEnvironment: (environmentId) => environmentCall(platform, environmentId),
       stopOwnChats: async (worktreeId, markAsleep, admit) => {
         await runtime.ensureStructuredAgentSessionHost()

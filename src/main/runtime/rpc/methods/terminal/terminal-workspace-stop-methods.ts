@@ -38,10 +38,13 @@ export const TERMINAL_WORKSPACE_STOP_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalStop,
-    handler: async (params, { runtime, callerScope }) =>
-      runtime.stopTerminalsForWorktree(params.worktree, {
-        list: await callerTerminalList(runtime, params.worktree, callerScope)
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
+      return runtime.stopTerminalsForWorktree(params.worktree, {
+        list: await callerTerminalList(runtime, params.worktree, callerScope),
+        includeOwnedUserBash: isHumanDesktopRpcCaller(ctx)
       })
+    }
   }),
   defineLayoutWriteMethod({
     name: 'terminal.closeAll',

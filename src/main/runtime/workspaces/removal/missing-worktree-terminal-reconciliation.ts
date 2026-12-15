@@ -85,6 +85,7 @@ export async function stopMissingWorktreeTerminals(
           try {
             await deps.runtime.stopTerminalsForWorktree(worktreeId, {
               list: 'every',
+              includeOwnedUserBash: true,
               ...hostFence(repo, worktreeId)
             })
             return worktreeId
