@@ -18,7 +18,23 @@ import type {
 } from '../../../../../../shared/agent-session/agent-session-wire'
 import type { StructuredAgentContextUsage } from '../../../../../../shared/agent-session/conversation-context/structured-agent-session-context-usage'
 import type { NativeChatComposerErrorDetail } from '../controls/native-chat-composer-error-detail'
+import { serializeNativeChatAgentReferences } from '../pickers/native-chat-agent-reference-send'
+import { mayHoldAgentReferences } from '../../../../../../shared/orchestration/mailbox/orchestration-agent-reference'
+import { translate } from '@/i18n/i18n'
+import {
+  clearNativeChatComposerDraftIfUnchanged,
+  readNativeChatComposerDraft
+} from '../../drafts/native-chat-composer-draft-store'
+import { structuredAgentSessionGoalObjective } from '../../../../../../shared/agent-session/view/structured-agent-session-goal-mode'
+import type { NativeChatComposerSendIntent } from './native-chat-composer-send-intent'
+import type { NativeChatStructuredComposerSend } from './use-native-chat-structured-composer-send'
 import type { NativeChatSideChat } from '../../messages/actions/use-native-chat-side-chat'
+
+export type NativeChatComposerBashMode = {
+  active: boolean
+  toggle: () => void
+  exit: () => void
+}
 
 export type NativeChatStructuredComposerTransport = {
   capturePresentation: CaptureStructuredAgentSessionPresentation
@@ -77,6 +93,8 @@ export type NativeChatStructuredComposerTransport = {
   mcpPanel?: NativeChatMcpTrayState & { agent: string; agentLabel: string }
   /** Present only where this chat can fork; `run` answers with a notice when it didn't fork. */
   fork?: { run: () => string | null }
+  /** Human-only local Bash Mode: one-shot shell command from the composer. */
+  runUserBash?: (cmd: string) => Promise<void> | void
   onError: (message: string | null, detail?: NativeChatComposerErrorDetail) => void
   /** A local send: brings the latest into view at the press, not when the host answers. */
   onSubmitted?: () => void
@@ -91,4 +109,103 @@ export type NativeChatStructuredComposerTransport = {
   /** The host has not confirmed this chat: session uploads wait for publication. */
   sessionPending?: boolean
   sessionPendingNotice?: string
+}
+
+export function submitComposerGoal(args: {
+  draft: string
+  draftScopeKey: string
+  imageCount: number
+  intent?: NativeChatComposerSendIntent
+  structuredTransport: NativeChatStructuredComposerTransport
+  threadGoal: NativeChatStructuredComposerTransport['threadGoal']
+  sendStructured: NativeChatStructuredComposerSend
+  setEntered: (value: boolean) => void
+  setCaret: (caret: number) => void
+}): void {
+  const {
+    draft,
+    draftScopeKey,
+    imageCount,
+    intent,
+    structuredTransport,
+    threadGoal,
+    sendStructured,
+    setEntered,
+    setCaret
+  } = args
+  const submitted = readNativeChatComposerDraft(draftScopeKey)
+  const objective = structuredAgentSessionGoalObjective(
+    threadGoal || mayHoldAgentReferences(draft)
+      ? serializeNativeChatAgentReferences(
+          draft,
+          submitted.document,
+          submitted.pastedTextFiles,
+          threadGoal ? 'goal' : 'message'
+        )
+      : draft
+  )
+  if (objective === '') {
+    return
+  }
+  if (imageCount > 0) {
+    structuredTransport.onError(
+      translate(
+        'components.native-chat.goal.attachmentsUnsupported',
+        'Remove attachments before setting a goal.'
+      )
+    )
+    return
+  }
+  if (!threadGoal) {
+    void sendStructured(`/goal ${objective}`, [], intent).then((accepted) => {
+      if (accepted && readNativeChatComposerDraft(draftScopeKey).text === '') {
+        setEntered(false)
+      }
+    })
+    return
+  }
+  structuredTransport.onSubmitted?.()
+  const isCurrent = structuredTransport.capturePresentation()
+  void threadGoal.setObjective(objective).then((outcome) => {
+    if (outcome === 'goalsDisabled') {
+      setEntered(false)
+    }
+    if (outcome !== 'accepted') {
+      return
+    }
+    if (!clearNativeChatComposerDraftIfUnchanged(draftScopeKey, submitted)) {
+      return
+    }
+    setEntered(false)
+    if (isCurrent()) {
+      structuredTransport.onError(null)
+      setCaret(0)
+    }
+  })
+}
+
+/** Explicit composer submit for Bash Mode; callers still gate on runUserBash being set. */
+export function submitComposerUserBash(
+  transport: Pick<NativeChatStructuredComposerTransport, 'runUserBash' | 'onSubmitted' | 'onError'>,
+  command: string,
+  imageCount: number,
+  clearDraft: () => void
+): boolean {
+  if (command === '') {
+    return true
+  }
+  if (imageCount > 0) {
+    transport.onError(
+      translate(
+        'components.native-chat.bash.attachmentsUnsupported',
+        'Remove attachments before running a shell command.'
+      )
+    )
+    return true
+  }
+  transport.onSubmitted?.()
+  void transport.runUserBash!(command)
+  clearDraft()
+  transport.onError?.(null)
+  return true
 }
