@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import { execFileSync } from 'node:child_process'
 import * as nodeOs from 'node:os'
 import { afterEach, describe, expect, it, vi } from 'vitest'

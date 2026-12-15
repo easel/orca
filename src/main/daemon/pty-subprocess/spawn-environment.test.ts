@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import { afterEach, expect, it, vi } from 'vitest'
 import { createPtyShellLaunchPlan } from './shell-launch-plan'
 import { createDaemonPtyEnvironment } from './spawn-environment'

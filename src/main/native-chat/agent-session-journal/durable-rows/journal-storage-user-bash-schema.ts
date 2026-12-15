@@ -28,3 +28,8 @@ export const storedUserBashRecord = lazyZodSchema(() =>
     readWith: text
   })
 )
+
+export const storedUserBashBlockFields = () => ({
+  userBash: storedUserBashRecord.optional(),
+  userBashCleared: z.literal(true).optional()
+})

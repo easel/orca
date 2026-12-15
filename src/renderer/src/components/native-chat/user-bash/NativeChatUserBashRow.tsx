@@ -54,9 +54,15 @@ export function useNativeChatUserBashSession(args: {
 } {
   const { sessionId, target, journalItems, onError } = args
   const bashLocalOnly = target.kind === 'local'
-  const [activeUserBash, setActiveUserBash] = useState<ActiveUserBashRun | null>(null)
+  const [startedUserBash, setActiveUserBash] = useState<ActiveUserBashRun | null>(null)
+  const activeUserBash = useMemo(
+    () => resolveActiveUserBash(startedUserBash, journalItems, bashLocalOnly, target),
+    [startedUserBash, journalItems, bashLocalOnly, target]
+  )
   const activeUserBashRef = useRef(activeUserBash)
-  activeUserBashRef.current = activeUserBash
+  useEffect(() => {
+    activeUserBashRef.current = activeUserBash
+  }, [activeUserBash])
 
   const clearActiveUserBash = useCallback((runId: string) => {
     setActiveUserBash((current) => (current?.runId === runId ? null : current))
@@ -93,44 +99,6 @@ export function useNativeChatUserBashSession(args: {
     (): NativeChatUserBashContextValue => (bashLocalOnly ? { exclude } : null),
     [bashLocalOnly, exclude]
   )
-
-  useEffect(() => {
-    if (!bashLocalOnly || activeUserBash !== null) {
-      return
-    }
-    for (const item of journalItems) {
-      if (item.body.kind !== 'status') {
-        continue
-      }
-      const record = userBashOf(item.body)
-      if (record?.state === 'running') {
-        setActiveUserBash({
-          runId: record.runId,
-          ptyId: record.ptyId,
-          command: record.command,
-          startedAt: record.startedAt,
-          target
-        })
-        return
-      }
-    }
-  }, [activeUserBash, bashLocalOnly, journalItems, target])
-
-  useEffect(() => {
-    if (!activeUserBash) {
-      return
-    }
-    for (const item of journalItems) {
-      if (item.body.kind !== 'status') {
-        continue
-      }
-      const record = userBashOf(item.body)
-      if (record?.runId === activeUserBash.runId && record.state === 'completed') {
-        setActiveUserBash(null)
-        return
-      }
-    }
-  }, [activeUserBash, journalItems])
 
   const wrapComposerTransport = useCallback(
     (transport: NativeChatStructuredComposerTransport): NativeChatStructuredComposerTransport => {
@@ -196,6 +164,43 @@ export function useNativeChatUserBashSession(args: {
     ) : null
 
   return { excludeContext, wrapComposerTransport, dock }
+}
+
+function resolveActiveUserBash(
+  started: ActiveUserBashRun | null,
+  journalItems: readonly AgentJournalRenderItem[],
+  bashLocalOnly: boolean,
+  target: RuntimeClientTarget
+): ActiveUserBashRun | null {
+  if (!bashLocalOnly) {
+    return null
+  }
+  let running: UserBashJournalRecord | null = null
+  let startedCompleted = false
+  for (const item of journalItems) {
+    if (item.body.kind !== 'status') {
+      continue
+    }
+    const record = userBashOf(item.body)
+    if (record?.state === 'running' && running === null) {
+      running = record
+    }
+    if (started && record?.runId === started.runId && record.state === 'completed') {
+      startedCompleted = true
+    }
+  }
+  if (started && !startedCompleted) {
+    return started
+  }
+  return running
+    ? {
+        runId: running.runId,
+        ptyId: running.ptyId,
+        command: running.command,
+        startedAt: running.startedAt,
+        target
+      }
+    : null
 }
 
 function userBashDurationSeconds(record: UserBashJournalRecord, elapsed: number): number {
@@ -319,9 +324,8 @@ export function NativeChatUserBashRow({
             {showExclude ? (
               <Button
                 type="button"
-                variant="ghost"
-                size="xs"
-                className="h-auto px-1.5 py-0.5 text-muted-foreground hover:text-foreground"
+                variant="ghost-muted"
+                size="inlineChip"
                 onClick={() => void actions.exclude(record.runId, true)}
               >
                 <X className="mr-0.5 size-3" aria-hidden />

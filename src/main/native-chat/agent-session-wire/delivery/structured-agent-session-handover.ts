@@ -128,6 +128,12 @@ export async function beginSubmissionHandover(
   )
   const attempt = ctx.acquireAborts?.begin(ctx.sessionId, true, false, isBound)
   const queued = submission.queuedMessageId !== undefined
+  const abandon = (error: unknown): never => {
+    attempt?.end()
+    release?.()
+    released()
+    throw error
+  }
   try {
     carried = await ctx.journal.prepareHandover({
       clientMessageId,
@@ -138,10 +144,7 @@ export async function beginSubmissionHandover(
     await loadProviderHandoff()
     await rideAlong.claim(ctx.fence, turnScope)
   } catch (error) {
-    attempt?.end()
-    release?.()
-    released()
-    throw error
+    return abandon(error)
   }
   let baselineCaptured = false
   const ensurePreDispatchBaseline = async (allowSnapshot: boolean): Promise<void> => {
@@ -170,12 +173,7 @@ export async function beginSubmissionHandover(
     return outgoing()
   }
   const requestedAt = await structuredAgentSessionHandoverOrigin(ctx.journal, submission).catch(
-    (error: unknown) => {
-      attempt?.end()
-      release?.()
-      released()
-      throw error
-    }
+    abandon
   )
   return {
     run: async (commit) => {

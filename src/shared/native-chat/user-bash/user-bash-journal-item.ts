@@ -131,21 +131,20 @@ function boundedOutput(value: unknown): AgentJournalBoundedPayload | null {
   if (typeof value !== 'object' || value === null) {
     return null
   }
-  const payload = value as Record<string, unknown>
+  const payload = new Map<string, unknown>(Object.entries(value))
+  const head = payload.get('head')
+  const byteLength = payload.get('byteLength')
+  const digest = payload.get('digest')
+  const truncated = payload.get('truncated')
   if (
-    typeof payload.head !== 'string' ||
-    typeof payload.byteLength !== 'number' ||
-    typeof payload.digest !== 'string' ||
-    typeof payload.truncated !== 'boolean'
+    typeof head !== 'string' ||
+    typeof byteLength !== 'number' ||
+    typeof digest !== 'string' ||
+    typeof truncated !== 'boolean'
   ) {
     return null
   }
-  return {
-    head: payload.head,
-    byteLength: payload.byteLength,
-    digest: payload.digest,
-    truncated: payload.truncated
-  }
+  return { head, byteLength, digest, truncated }
 }
 
 /**

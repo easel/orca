@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import '../../daemon/pty-subprocess/testing/mock-descendant-sweep'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -29,7 +30,6 @@ import {
 } from '../../runtime/terminal/layout/main-owned-workspace-runtime-fixture'
 import { TERMINAL_LIFECYCLE_METHODS } from '../../runtime/rpc/methods/terminal/terminal-lifecycle-methods'
 import { TerminalCreateParams } from '../../../shared/rpc-contract/terminal/terminal-unary-params'
-import { TERMINAL_HANDLERS } from '../../../cli/terminals/terminal'
 import { setAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import { launchUserBashPty } from './user-bash-pty-launch'
 
@@ -808,42 +808,5 @@ describe('public create entry points drop or reject oneShotCommand and isolateEn
 
     expect('oneShotCommand' in ctx.spawnOptions).toBe(false)
     expect('isolateEnvironment' in ctx.spawnOptions).toBe(false)
-  })
-
-  it('CLI terminal create never forwards oneShotCommand or isolateEnvironment flags', async () => {
-    const calls: { method: string; params: Record<string, unknown> }[] = []
-    const client = {
-      isRemote: false,
-      call: async (method: string, params: Record<string, unknown>) => {
-        calls.push({ method, params })
-        return {
-          result: {
-            terminal: { handle: 'term-cli', tabId: 'tab-cli', worktreeId: WORKTREE_ID, title: null }
-          }
-        }
-      }
-    }
-    const flags = new Map<string, string | boolean>([
-      ['worktree', `id:${WORKTREE_ID}`],
-      ['one-shot-command', 'id'],
-      ['oneShotCommand', 'id'],
-      ['isolate-environment', true],
-      ['isolateEnvironment', true]
-    ])
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {})
-    try {
-      await TERMINAL_HANDLERS['terminal create']!({
-        flags,
-        client: client as never,
-        cwd: REPO.path,
-        json: true
-      } as never)
-    } finally {
-      logSpy.mockRestore()
-    }
-    expect(calls).toHaveLength(1)
-    expect(calls[0]!.method).toBe('terminal.create')
-    expect('oneShotCommand' in calls[0]!.params).toBe(false)
-    expect('isolateEnvironment' in calls[0]!.params).toBe(false)
   })
 })

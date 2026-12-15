@@ -23,7 +23,7 @@ import {
 } from '@/lib/terminal/appearance/terminal-theme'
 import { useForcedColorsPalette } from '@/hooks/theme/use-forced-colors-palette'
 import { useSystemPrefersDark } from '@/hooks/theme/use-system-prefers-dark'
-import { useAppStore } from '@/store/index'
+import { useAppStoreKey } from '@/store/use-app-store-keys'
 import { usePluginFontLoadKey } from '@/store/plugins/appearance/plugin-fonts'
 import { useTranslate, type Translate } from '@/i18n/use-translate'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
@@ -60,7 +60,7 @@ export function NativeChatUserBashDock({
   const terminalRef = useRef<Terminal | null>(null)
   const transportRef = useRef<PtyTransport | null>(null)
   const elapsed = useNativeChatElapsedSeconds(run.startedAt, true)
-  const settings = useAppStore((state) => state.settings)
+  const settings = useAppStoreKey('settings')
   const terminalFontLoadKey = usePluginFontLoadKey(settings?.terminalFontFamily)
   const systemPrefersDark = useSystemPrefersDark()
   const forcedColors = useForcedColorsPalette()
@@ -341,7 +341,7 @@ export function NativeChatComposerBashToggle({
       <TooltipTrigger asChild>
         <Button
           type="button"
-          variant="ghost"
+          variant={bashMode.active ? 'secondary' : 'ghost'}
           size="icon-sm"
           aria-pressed={bashMode.active}
           aria-label={
@@ -350,7 +350,7 @@ export function NativeChatComposerBashToggle({
               : t('components.native-chat.bash.enterMode', 'Bash Mode')
           }
           onClick={bashMode.active ? bashMode.exit : bashMode.toggle}
-          className="pointer-coarse:size-11 aria-pressed:bg-accent aria-pressed:text-accent-foreground"
+          className="pointer-coarse:size-11"
         >
           <SquareTerminal className="size-4" />
         </Button>

@@ -1,4 +1,3 @@
-/* eslint-disable max-lines */
 import { NativeChatPromptEditor } from './NativeChatPromptEditor'
 import { notifyNativeChatComposerState } from '../focus/native-chat-composer-mount'
 import type { NativeChatComposerInput } from './native-chat-composer-input'
@@ -134,19 +133,11 @@ export function NativeChatComposerField({
   const editorSelect = useLatestHandler(onTextareaSelect)
   // An open picker takes Tab first; another mode's hint outranks the suggestion.
   const suggestion = autocomplete.mode === 'none' ? promptSuggestion : undefined
-  const placeholderSuggestion =
+  const hintsFree =
     !launchPrompt && !editSession && !bashField.altMode && placeholderHint == null && !disabled
-      ? suggestion
-      : undefined
+  const placeholderSuggestion = hintsFree ? suggestion : undefined
   // A disabled box already dims to half, so its hint keeps the faint tone.
-  const showsIdleHint =
-    idleHint != null &&
-    !disabled &&
-    !launchPrompt &&
-    !editSession &&
-    !bashField.altMode &&
-    placeholderHint == null &&
-    suggestion == null
+  const showsIdleHint = idleHint != null && hintsFree && suggestion == null
   const editorKeyDownCapture = useLatestHandler((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (
       !imeEnterGesture.ownsKeyDown(event) &&

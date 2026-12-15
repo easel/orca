@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import { describe, expect, it, vi } from 'vitest'
 import { USER_BASH_TERMINAL_ID_PREFIX } from '../../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { resolveMultiplexSubscribePty } from './terminal-multiplex-subscribe-resolution'

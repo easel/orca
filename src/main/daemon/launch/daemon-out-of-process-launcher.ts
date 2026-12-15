@@ -1,4 +1,3 @@
-/* eslint-disable max-lines */
 import { randomBytes, randomUUID } from 'node:crypto'
 import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import { resolveAotDaemonRustPtyHostBin } from './daemon-launched-child-spawn'
@@ -18,6 +17,7 @@ import {
   launchDaemonChild,
   terminateLaunchedDaemonChild
 } from './daemon-launched-child'
+import { launchedDaemonChildHandle } from './daemon-launched-child-handle'
 import { getDaemonEntryPath, probeDaemonSocket as probeSocket } from './daemon-launch-paths'
 import { materializeRelocatedDaemonHost } from '../executable-host/windows/daemon-host-relocation'
 import { pruneDaemonHostStaging } from '../executable-host/windows/daemon-host-prune'
@@ -217,10 +217,7 @@ export function createOutOfProcessLauncher(
                 }
                 return staged.kind === 'mac'
                   ? staged.handle
-                  : {
-                      oneShotIsolationAuthToken: staged.oneShotIsolationAuthToken,
-                      shutdown: () => terminateLaunchedDaemonChild(staged.launched.child)
-                    }
+                  : launchedDaemonChildHandle(staged.launched, staged.oneShotIsolationAuthToken)
               }
             })
       const preservedHandle = await prepareDaemonReplacement({
@@ -273,13 +270,9 @@ export function createOutOfProcessLauncher(
       }
 
       try {
-        return await leaseHandle(
-          {
-            oneShotIsolationAuthToken,
-            shutdown: () => terminateLaunchedDaemonChild(launched.child)
-          },
-          { expectedIdentity: launched.identity }
-        )
+        return await leaseHandle(launchedDaemonChildHandle(launched, oneShotIsolationAuthToken), {
+          expectedIdentity: launched.identity
+        })
       } catch (error) {
         if (error instanceof DaemonEndpointOwnershipError) {
           await terminateLaunchedDaemonChild(launched.child)

@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type * as SpawnPreflight from './spawn-preflight'
 

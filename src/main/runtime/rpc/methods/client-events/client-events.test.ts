@@ -1,3 +1,4 @@
+/* oxlint-disable typescript/consistent-type-assertions -- SAFETY: test doubles supply only the fields the code under test reads. */
 import { describe, expect, it } from 'vitest'
 import type { RuntimeClientEvent } from '../../../../../shared/remote-runtime/session-graph/runtime-client-events'
 import { USER_BASH_TERMINAL_ID_PREFIX } from '../../../../../shared/native-chat/user-bash/user-bash-terminal-id'
