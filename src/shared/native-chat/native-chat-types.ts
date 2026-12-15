@@ -2,10 +2,7 @@ import type { BotTidyUpNote } from '../bots/bot-tidy-up'
 import type { LookAroundOffNote, TidyUpOffNote } from '../bots/bot-look-around-off-note'
 import type { TookOverNotice } from './took-over-notice'
 import type { NativeChatJournalRowFields } from './native-chat-steer-marks'
-import type {
-  NativeChatBotCardFields,
-  NativeChatBotMessageCardFields
-} from './bot-cards/native-chat-bot-card-fields'
+import type { NativeChatBotMessageCardFields } from './bot-cards/native-chat-bot-card-fields'
 import type { AgentSessionForkedFromMark } from '../agent-session/conversation-naming/agent-session-fork-name'
 import type { AgentSessionHarnessSwitchRow } from '../agent-session/lifecycle/provider-switch/agent-session-provider-switch'
 import type { AgentSessionProviderContextBoundary } from '../agent-session/conversation-context/agent-session-provider-context'
@@ -44,7 +41,7 @@ import type { PersonTypist } from '../agent-session/journal/agent-journal-typed-
 import type { BotItemNoteItem, BotItemNoteView } from '../bots/bot-item-note'
 import type { BotContextNote } from '../bots/bot-context-note'
 import type { AutomationResultNote } from '../bots/bot-automation-result-note'
-import type { NativeChatUserBashTextBlockFields } from './user-bash/native-chat-user-bash-text-block'
+import type { NativeChatTextBlockExtraFields } from './user-bash/native-chat-user-bash-text-block'
 
 export const NATIVE_CHAT_SOURCES = ['transcript', 'hook', 'scrape'] as const
 export type NativeChatSource = (typeof NATIVE_CHAT_SOURCES)[number]
@@ -99,8 +96,7 @@ export type NativeChatTextBlock = {
   lookAroundOff?: LookAroundOffNote
   /** Failed tidy-ups turned Tidy-up off: the line says how many and the last error. */
   tidyUpOff?: TidyUpOffNote
-} & NativeChatBotCardFields &
-  NativeChatUserBashTextBlockFields
+} & NativeChatTextBlockExtraFields
 
 /** Tool arguments remain unknown because provider shapes differ; renderers preview the serialized payload. */
 export type NativeChatToolCallBlock = NativeChatToolCallBlockMetadata & {
