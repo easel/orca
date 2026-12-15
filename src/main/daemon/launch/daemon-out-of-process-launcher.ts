@@ -1,4 +1,5 @@
-import { randomUUID } from 'node:crypto'
+/* eslint-disable max-lines */
+import { randomBytes, randomUUID } from 'node:crypto'
 import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import { resolveAotDaemonRustPtyHostBin } from './daemon-launched-child-spawn'
 import { childProcessHasExited } from '@orca/process-host/process-tree-termination'
@@ -165,6 +166,7 @@ export function createOutOfProcessLauncher(
             ? Promise.resolve(undefined)
             : resolveAotDaemonRustPtyHostBin(relocatedHost?.execPath)
         ])
+        const oneShotIsolationAuthToken = randomBytes(32).toString('hex')
         const launched = await launchDaemonChild({
           ...targetParams,
           forkEntryPath: relocatedHost ? relocatedHost.entryPath : entryPath,
@@ -172,9 +174,10 @@ export function createOutOfProcessLauncher(
           appImage: relocatedHost ? undefined : (appImage ?? undefined),
           extractedGeneration: overrides.gen ?? undefined,
           fdClosingExec,
-          rustPtyHostBin
+          rustPtyHostBin,
+          oneShotIsolationAuthToken
         })
-        return { kind: 'child' as const, launched }
+        return { kind: 'child' as const, launched, oneShotIsolationAuthToken }
       }
       const refreshAppImageGeneration = async () => {
         if (
@@ -214,7 +217,10 @@ export function createOutOfProcessLauncher(
                 }
                 return staged.kind === 'mac'
                   ? staged.handle
-                  : { shutdown: () => terminateLaunchedDaemonChild(staged.launched.child) }
+                  : {
+                      oneShotIsolationAuthToken: staged.oneShotIsolationAuthToken,
+                      shutdown: () => terminateLaunchedDaemonChild(staged.launched.child)
+                    }
               }
             })
       const preservedHandle = await prepareDaemonReplacement({
@@ -243,6 +249,7 @@ export function createOutOfProcessLauncher(
         )
       }
       let launched
+      let oneShotIsolationAuthToken: string | undefined
       try {
         const spawned = await spawnDaemonProcess({
           macLabelSuffix: policy.macLaunchdLabelSuffix,
@@ -254,6 +261,7 @@ export function createOutOfProcessLauncher(
           return spawned.handle
         }
         launched = spawned.launched
+        oneShotIsolationAuthToken = spawned.oneShotIsolationAuthToken
       } catch (error) {
         if (!(error instanceof DaemonEndpointUnavailableError) || error.reason !== 'occupied') {
           throw error
@@ -266,7 +274,10 @@ export function createOutOfProcessLauncher(
 
       try {
         return await leaseHandle(
-          { shutdown: () => terminateLaunchedDaemonChild(launched.child) },
+          {
+            oneShotIsolationAuthToken,
+            shutdown: () => terminateLaunchedDaemonChild(launched.child)
+          },
           { expectedIdentity: launched.identity }
         )
       } catch (error) {
