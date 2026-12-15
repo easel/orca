@@ -28,6 +28,8 @@ import { NativeChatContextUsageRing } from '../../usage/NativeChatContextUsageRi
 import type { NativeChatContextUsageSummary } from '../../../../../../shared/native-chat/native-chat-context-usage-summary'
 import type { NativeChatOptionPickerRequest } from '../../session/options/controls/native-chat-option-picker-request'
 import type { NativeChatSteerChordPreview } from '../../../../../../shared/native-chat/input/composer/use-native-chat-steer-chord-preview'
+import type { NativeChatComposerBashMode } from '../submit/native-chat-structured-composer-transport'
+import { NativeChatComposerBashToggle } from '../../user-bash/NativeChatUserBashDock'
 
 export type NativeChatComposerActionsProps = {
   editSession?: { cancel: () => void; saveBlockedReason?: string }
@@ -75,6 +77,7 @@ export type NativeChatComposerActionsProps = {
   agent?: string
   /** A launch prompt: Attach and dictation are its only controls; launching is the panel's. */
   launchPrompt?: boolean
+  bashMode?: NativeChatComposerBashMode
 }
 
 // Memoized: typing re-renders the composer per keystroke, and these controls rarely change with it.
@@ -110,7 +113,8 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
   contextUsage,
   focusComposer,
   agent,
-  launchPrompt = false
+  launchPrompt = false,
+  bashMode
 }: NativeChatComposerActionsProps): React.JSX.Element {
   const t = useTranslate()
   useUiLanguageRevision()
@@ -210,6 +214,7 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
   )
 
   const attach = <NativeChatAttachButton disabled={attachDisabled} onAttach={onAttach} />
+  const bashToggle = bashMode ? <NativeChatComposerBashToggle bashMode={bashMode} /> : null
   const dictation = (
     <NativeChatDictationButton
       disabled={dictationDisabled}
@@ -231,6 +236,7 @@ export const NativeChatComposerActions = memo(function NativeChatComposerActions
 
   const left: NativeChatComposerControl[] = [
     { id: 'attach', priority: 6, content: attach },
+    ...(bashToggle ? [{ id: 'bash', priority: 6, content: bashToggle }] : []),
     ...(roomReplies ? [{ id: 'room-replies', priority: 6, content: roomReplies }] : []),
     {
       id: 'permissions',

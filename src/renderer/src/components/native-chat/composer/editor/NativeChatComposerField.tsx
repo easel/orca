@@ -12,7 +12,6 @@ import { NativeChatImageAttachmentPreview } from '../../attachments/chips/Native
 
 import { useNativeChatComposerDraftUnsaved } from '../../drafts/use-native-chat-draft-unsaved'
 import { useNativeChatComposerGlow } from '../../native-chat-composer-glow'
-import { nativeChatComposerPlaceholder } from '../controls/native-chat-composer-placeholder'
 import { useTranslate } from '@/i18n/use-translate'
 import { useLatestHandler } from '@/lib/use-latest-handler'
 import type { NativeChatComposerFieldProps } from '../../native-chat-composer-field-props'
@@ -23,6 +22,8 @@ import {
 } from './native-chat-prompt-suggestion-accept'
 import { NativeChatPromptSuggestionBadge } from './NativeChatPromptSuggestionBadge'
 import { useNativeChatDockJoinedCard } from '../../pane/dock/native-chat-dock-joined-card'
+import type { NativeChatComposerBashMode } from '../submit/native-chat-structured-composer-transport'
+import { nativeChatComposerBashFieldProps, nativeChatComposerEditorPlaceholder } from '../../user-bash/NativeChatUserBashDock'
 
 function noop(): void {}
 
@@ -86,12 +87,14 @@ export function NativeChatComposerField({
   sessionOptionsPickerRequest,
   harnessSwitch,
   goalMode,
+  bashMode,
   agent,
   launchPrompt,
   workspaceFooter,
   sideChat
-}: NativeChatComposerFieldProps): React.JSX.Element {
+}: NativeChatComposerFieldProps & { bashMode?: NativeChatComposerBashMode }): React.JSX.Element {
   const t = useTranslate()
+  const bashField = nativeChatComposerBashFieldProps(goalMode, bashMode, t)
   // Save is disabled and so never focused: the box names why too, so Enter doing nothing is explained.
   const saveReasonId = useId()
   const saveReason = editSession && sendButtonDisabled ? editSession.saveBlockedReason : undefined
@@ -128,7 +131,7 @@ export function NativeChatComposerField({
   // An open picker takes Tab first; another mode's hint outranks the suggestion.
   const suggestion = autocomplete.mode === 'none' ? promptSuggestion : undefined
   const placeholderSuggestion =
-    !launchPrompt && !editSession && !goalMode?.active && placeholderHint == null && !disabled
+    !launchPrompt && !editSession && !bashField.altMode && placeholderHint == null && !disabled
       ? suggestion
       : undefined
   // A disabled box already dims to half, so its hint keeps the faint tone.
@@ -137,7 +140,7 @@ export function NativeChatComposerField({
     !disabled &&
     !launchPrompt &&
     !editSession &&
-    !goalMode?.active &&
+    !bashField.altMode &&
     placeholderHint == null &&
     suggestion == null
   const editorKeyDownCapture = useLatestHandler((event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -265,6 +268,7 @@ export function NativeChatComposerField({
           <div
             ref={card}
             data-native-chat-dock-pinned={launch ? undefined : ''}
+            data-native-chat-bash-mode={bashField.dockPinnedBash}
             className={cn(
               // Use a constant container border so focus changes cannot flash it.
               'group/composer border p-1.5 shadow-xs',
@@ -275,8 +279,8 @@ export function NativeChatComposerField({
               !launch && 'native-chat-composer-card',
               launch
                 ? 'border-foreground/10 bg-background dark:bg-foreground/[0.04]'
-                : 'border-chat-composer-border bg-chat-canvas bg-[linear-gradient(var(--chat-composer-surface),var(--chat-composer-surface))]',
-              // Contain caret-blink repaint to the composer; keep 4px slack around overhanging attachment buttons, while menus use portals.
+                : (bashField.shellCard ??
+                    'border-chat-composer-border bg-chat-canvas bg-[linear-gradient(var(--chat-composer-surface),var(--chat-composer-surface))]'),
               '[contain:paint]',
               glowing && 'native-chat-composer-glow'
             )}
@@ -324,21 +328,7 @@ export function NativeChatComposerField({
                     ? `${pickerListboxId}-option-${Math.min(activeSuggestion, optionCount - 1)}`
                     : undefined
                 }
-                placeholder={
-                  launchPrompt
-                    ? launchPrompt.placeholder
-                    : editSession
-                      ? t('components.native-chat.queuedMessages.editMessage', 'Edit message')
-                      : goalMode?.active
-                        ? t(
-                            'components.native-chat.goal.placeholder',
-                            'Describe your goal, define measurable outcomes for best results'
-                          )
-                        : (placeholderHint ??
-                          suggestion ??
-                          idleHint ??
-                          nativeChatComposerPlaceholder(hasPty, canSend, afterStop, t))
-                }
+                placeholder={nativeChatComposerEditorPlaceholder({ launchPrompt, editSession, goalMode, bashField, placeholderHint, suggestion: placeholderSuggestion, idleHint, hasPty, canSend, afterStop, t })}
                 // Let layout handle wrapping and touch targets without JS measurement: docked chat caps the composer at 50% of the pane (8–20 lines, subtracting calc(var(--spacing)*25) for ~98px chrome, and yielding under 60cqh minus chrome/attachment height on short panes so NativeChatDock stays at level 0); launch prompt caps at 6 lines; queued edit at 8 lines.
                 // An empty launch prompt also grows to fit a wrapping placeholder: a paragraph-wide float that keeps its height, with a zero-width margin box so the caret line stays put.
                 className={cn(
@@ -421,6 +411,7 @@ export function NativeChatComposerField({
                 focusComposer={focusComposer}
                 onExitGoalMode={goalMode?.active ? exitGoalMode : undefined}
                 launchPrompt={launch}
+                bashMode={bashMode}
                 {...(agent ? { agent } : {})}
               />
             </div>
