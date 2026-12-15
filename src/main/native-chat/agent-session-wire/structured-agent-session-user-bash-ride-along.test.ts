@@ -1,4 +1,4 @@
-import { expect, it } from 'vitest'
+import { expect, it, vi } from 'vitest'
 import {
   AGENT_JOURNAL_THREAD_SCOPE,
   type AgentJournalItemBody,
@@ -13,6 +13,7 @@ import { buildAgentSessionHandoffContext } from '../../../shared/native-chat/tra
 import {
   userBashBody,
   userBashClientMessageId,
+  userBashOf,
   type UserBashJournalRecord
 } from '../../../shared/native-chat/user-bash/user-bash-journal-item'
 import type { AgentSessionHandoverContext } from './host/structured-agent-session-host-types'
@@ -266,6 +267,56 @@ it('keeps a completed run reserved across restart when the provider response is 
         words('next turn')
       )
     ).toEqual([])
+  } finally {
+    await rig.dispose()
+  }
+})
+
+it('releases a persisted receipt when the next receipt fails before dispatch', async () => {
+  const rig = await createQueuedMessageTestRig()
+  try {
+    const store = rig.journal()
+    for (const run of [RUN_A, RUN_B]) {
+      await store.appendItem(
+        { provider: 'orca', clientMessageId: userBashClientMessageId(run.runId) },
+        userBashBody(run),
+        { fence: 1, turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+      )
+    }
+    const appendItem = store.appendItem.bind(store)
+    vi.spyOn(store, 'appendItem').mockImplementation(async (identity, body, options) => {
+      const run = userBashOf(body)
+      if (run?.runId === 'run-b' && run.readWith) {
+        throw new Error('receipt write failed')
+      }
+      return appendItem(identity, body, options)
+    })
+    const send = rig.send('send with receipts')
+    await vi.waitFor(
+      async () => {
+        if (
+          rig.host.collaboratorsForTests().sessions.get(HOST_TEST_SESSION)?.child?.phase ===
+          'starting'
+        ) {
+          rig.proveOpen()
+        }
+        const current = await rig.submission(send.id)
+        expect(current, JSON.stringify(current)).toMatchObject({
+          dispatchState: 'rejected',
+          rejection: { neverReachedAgent: true }
+        })
+      },
+      { timeout: 1000 }
+    )
+    expect(await send.result).toMatchObject({ ok: true })
+    expect(rig.dispatch.mock.calls.some(([input]) => input.clientMessageId === send.id)).toBe(false)
+    const carried = await carriedUserBashItems(
+      store,
+      AGENT_JOURNAL_THREAD_SCOPE,
+      submission('next'),
+      words('try again')
+    )
+    expect(carried).toEqual([{ ...RUN_A, readWith: send.id }, RUN_B])
   } finally {
     await rig.dispose()
   }

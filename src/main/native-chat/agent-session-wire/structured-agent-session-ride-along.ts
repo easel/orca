@@ -29,6 +29,9 @@ import {
   userBashRideAlong
 } from './structured-agent-session-user-bash-ride-along'
 import type { UserBashJournalRecord } from '../../../shared/native-chat/user-bash/user-bash-journal-item'
+import { agentSessionFailureFact } from '../../../shared/agent-session/failures/agent-session-failure'
+import { agentSessionFailureWords } from '../../../shared/agent-session/failures/agent-session-failure-words'
+import { StructuredAgentSessionInputNotAdmitted } from './delivery/structured-agent-session-input-admission'
 import {
   markReplacementCaughtUp,
   readReplacementCatchUp,
@@ -133,14 +136,27 @@ export function structuredAgentSessionRideAlong(
       if (userBashReserved || !sendCarriesRideAlong(scope, submission, body)) {
         return
       }
-      await serialize(async () => {
-        if (!isCurrent()) {
-          return
-        }
-        userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
-        await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
-        userBashReserved = true
-      })
+      try {
+        await serialize(async () => {
+          if (!isCurrent()) {
+            return
+          }
+          userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
+          await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
+          userBashReserved = true
+        })
+      } catch {
+        // Any receipts already written can ride again once their carrier is rejected.
+        throw new StructuredAgentSessionInputNotAdmitted({
+          state: 'rejected',
+          ...agentSessionFailureWords(
+            agentSessionFailureFact('hostFault', { neverReachedAgent: true }),
+            {
+              surface: 'rejection'
+            }
+          )
+        })
+      }
     },
     prepareCatchUp: async (signal) => {
       if (!replacementTarget || signal?.aborted) {
