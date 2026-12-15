@@ -33,6 +33,9 @@ import {
 import type { RpcContext } from '../../core'
 import type { BotNeedsYouCounts } from '../../../../../shared/bots/bot-change-scope'
 import { needsLegacyBotCounts } from '../bots-list-facts'
+import { stripPrivateTerminalSleepClientEvent } from '../../../client/events/private-terminal-sleep-client-event'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
+import { resolveTerminalPtyId } from '../../../../native-chat/user-bash/user-bash-pty-access'
 
 function legacyJournalRetirementDevice(ctx: RpcContext): string | undefined {
   return ctx.clientKind === 'runtime' &&
@@ -117,7 +120,13 @@ export const CLIENT_EVENT_METHODS = [
                 )
               return
             }
-            deliver(event)
+            deliver(
+              event.type === 'worktreeTerminalSleepState' && !isHumanDesktopRpcCaller(ctx)
+                ? stripPrivateTerminalSleepClientEvent(event, (handle) =>
+                    resolveTerminalPtyId(runtime, handle)
+                  )
+                : event
+            )
           },
           { consumesTerminalSideEffects: clientKind !== 'mobile', tabLists }
         )
