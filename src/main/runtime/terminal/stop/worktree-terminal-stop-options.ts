@@ -11,6 +11,8 @@ export type WorktreeTerminalStopOptions = {
     ptyId: string,
     stop: () => Promise<boolean>
   ) => Promise<{ stopped: boolean; owner: boolean }>
+  /** Include the local owner's private user-bash capture runs in this stop. */
+  includeOwnedUserBash?: boolean
   /** Authoritative id for an orphan whose selector no longer resolves. */
   resolvedWorktreeId?: string
   resolvedConnectionId?: string | null

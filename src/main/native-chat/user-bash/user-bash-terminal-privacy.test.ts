@@ -299,4 +299,18 @@ describe.skipIf(process.platform === 'win32')('user bash privacy during desktop 
     expect(rig.stopped).toContain(PTY_A)
     expect(rig.stopped).not.toContain(rig.ptyId)
   })
+
+  it('stops a private run in the local desktop close-all sweep', async () => {
+    const reply = await rig.dispatcher.dispatch(
+      request('terminal.closeAll', { worktree }),
+      desktopRuntimeDispatchOptions(
+        'desktop-renderer:42:1',
+        new AbortController().signal,
+        'terminal.closeAll'
+      )
+    )
+    expect(reply, JSON.stringify(reply)).toMatchObject({ ok: true })
+    expect(rig.stopped).toContain(PTY_A)
+    expect(rig.stopped).toContain(rig.ptyId)
+  })
 })

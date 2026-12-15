@@ -51,7 +51,10 @@ export abstract class OrcaRuntimeWithStopTerminalsForWorktree extends OrcaRuntim
    *  stops what is left and drops its resume records. */
   async closeTerminalsForWorktree(
     worktreeSelector: string,
-    { list = 'host' }: { list?: PtyList } = {}
+    {
+      list = 'host',
+      includeOwnedUserBash = false
+    }: { list?: PtyList; includeOwnedUserBash?: boolean } = {}
   ): Promise<RuntimeWorktreeTerminalCloseResult> {
     const graphEpoch = this.captureReadyGraphEpoch()
     const worktree = await this.resolveWorkspaceSelector(worktreeSelector)
@@ -73,7 +76,8 @@ export abstract class OrcaRuntimeWithStopTerminalsForWorktree extends OrcaRuntim
         worktree.id,
         hostFence,
         list,
-        true
+        true,
+        includeOwnedUserBash
       )
       // Main-bound terminals can survive inventory gaps; only certified exits count them stopped.
       const mainBound = new Set([...targetPtyIds].filter((ptyId) => mainHoldsTerminal(this, ptyId)))
@@ -86,6 +90,7 @@ export abstract class OrcaRuntimeWithStopTerminalsForWorktree extends OrcaRuntim
       await this.clearWorktreeTerminalResumeRecords(listWorkspaceId, sessionHostId, parentTabIds)
       const { stopped } = await this.stopTerminalsForWorktree(`id:${worktree.id}`, {
         list,
+        includeOwnedUserBash,
         resolvedWorktreeId: worktree.id,
         ...hostFence
       })
@@ -179,7 +184,9 @@ export abstract class OrcaRuntimeWithStopTerminalsForWorktree extends OrcaRuntim
       this.ptysById,
       worktree.id,
       hostFence,
-      options.list
+      options.list,
+      false,
+      options.includeOwnedUserBash === true
     )
 
     let stopped = 0
@@ -237,10 +244,15 @@ export abstract class OrcaRuntimeWithStopTerminalsForWorktree extends OrcaRuntim
    *  `list`: whose terminals (the host list's by default). */
   async sleepTerminalsForWorktree(
     worktreeSelector: string,
-    options: { soleLivePtyId?: string; list?: PtyList } = {}
+    options: { soleLivePtyId?: string; list?: PtyList; includeOwnedUserBash?: boolean } = {}
   ): Promise<RuntimeWorktreeTerminalSleepResult> {
     const worktree = await this.resolveWorkspaceSelector(worktreeSelector)
-    const scope = resolveSleepScope(this.store?.getRepos() ?? [], worktree, options.list)
+    const scope = resolveSleepScope(
+      this.store?.getRepos() ?? [],
+      worktree,
+      options.list,
+      options.includeOwnedUserBash === true
+    )
     const existing = this.terminalSleepByHostWorktree.get(scope.key)
     if (existing) {
       return await existing

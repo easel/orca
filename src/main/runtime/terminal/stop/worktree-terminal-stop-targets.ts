@@ -18,6 +18,7 @@ import type { ResolvedWorktree } from '../../workspaces/catalog/runtime-worktree
 import { PTY_CONTROLLER_LIST_TIMEOUT_MS } from '../lifecycle/pty-controller-inventory-budget'
 import { markPaneSleeping } from '../surface/pane-start-statuses'
 import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
+import { skipOwnedUserBashPty } from '../records/pty-audience'
 
 // Overlapping inventories can invalidate post-stop checks; retry within a fresh list budget before calling confirmed exits unverifiable.
 const POST_STOP_LIVENESS_RETRY_MS = PTY_CONTROLLER_LIST_TIMEOUT_MS
@@ -160,7 +161,8 @@ export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaR
     worktreeId: string,
     list: PtyList | 'every',
     freshPtyIds?: ReadonlySet<string>,
-    hostFence?: WorktreePtyHostFence
+    hostFence?: WorktreePtyHostFence,
+    includeOwnedUserBash = false
   ): Set<string> {
     const ptyIds = new Set<string>()
     for (const leaf of this.leaves.values()) {
@@ -196,7 +198,7 @@ export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaR
     for (const ptyId of ptyIds) {
       const pty = this.ptysById.get(ptyId)
       if (
-        isUserBashTerminalId(ptyId) ||
+        skipOwnedUserBashPty(ptyId, includeOwnedUserBash) ||
         !ptyInList(pty, list) ||
         (hostFence && !worktreePtyBelongsToHost(ptyId, pty?.connectionId, hostFence))
       ) {

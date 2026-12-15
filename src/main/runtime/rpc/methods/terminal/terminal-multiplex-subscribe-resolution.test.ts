@@ -57,7 +57,8 @@ describe('resolveMultiplexSubscribePty user-bash gate', () => {
     const request = {
       streamId: 1,
       terminal: handle,
-      client: { cols: 80, rows: 24 }
+      client: { id: 'mobile-1', type: 'mobile' as const },
+      viewport: { cols: 80, rows: 24 }
     } as MultiplexSubscribeRequest
 
     expect(resolveMultiplexSubscribePty(state, request)).toBeNull()

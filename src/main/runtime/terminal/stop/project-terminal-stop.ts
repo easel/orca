@@ -193,6 +193,7 @@ export abstract class OrcaRuntimeWithStopTerminalsForProject extends OrcaRuntime
     const stopWorktree = async (id: string): Promise<number> => {
       const opts = {
         list: 'every' as const,
+        includeOwnedUserBash: true,
         resolvedWorktreeId: id,
         ...fence,
         ...options,

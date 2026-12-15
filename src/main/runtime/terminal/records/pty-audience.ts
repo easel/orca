@@ -46,6 +46,11 @@ export function isOwnerFiled(worktreeId: string | null | undefined): boolean {
   return !isPersonWorkspaceKey(worktreeId)
 }
 
+/** Whether a stop sweep should skip an owner's private capture run for callers who do not own it. */
+export function skipOwnedUserBashPty(ptyId: string, includeOwnedUserBash: boolean): boolean {
+  return !includeOwnedUserBash && isUserBashTerminalId(ptyId)
+}
+
 /** Whether an agent pane belongs to the owner's host lists (sidebar, alerts, badge): a chat pane,
  *  or a terminal filed under an owner workspace. Unplaced panes (no workspace) are excluded. */
 export function isHostListAgentPane(

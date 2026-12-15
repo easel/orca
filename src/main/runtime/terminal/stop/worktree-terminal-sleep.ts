@@ -29,7 +29,13 @@ export abstract class OrcaRuntimeWithSleepResolvedWorktreeTerminals extends Orca
     const liveHere = (fresh: ReadonlySet<string>) =>
       withoutCwdGuesses(
         this.ptysById,
-        this.getLivePtyIdsForWorktree(worktree.id, list, fresh, fence)
+        this.getLivePtyIdsForWorktree(
+          worktree.id,
+          list,
+          fresh,
+          fence,
+          scope.includeOwnedUserBash === true
+        )
       )
     const existingSleepState = this.terminalSleepStateByHostWorktree.get(key)
     if (existingSleepState?.phase === 'sleeping') {
