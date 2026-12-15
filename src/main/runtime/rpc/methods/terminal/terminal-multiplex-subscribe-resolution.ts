@@ -61,6 +61,14 @@ export function resolveMultiplexSubscribePty(
     emit({ type: 'end', streamId: request.streamId })
     return null
   }
+  if (
+    (isUserBashTerminalId(request.terminal) || isUserBashTerminalId(leaf?.ptyId)) &&
+    !state.allowUserBash
+  ) {
+    state.sendStreamError(request.streamId, 'forbidden')
+    emit({ type: 'end', streamId: request.streamId })
+    return null
+  }
   if (leaf?.ptyId || !request.client) {
     return finalizeResolvedMultiplexPty(state, request, leaf)
   }
