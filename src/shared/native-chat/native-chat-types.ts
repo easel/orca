@@ -44,6 +44,7 @@ import type { PersonTypist } from '../agent-session/journal/agent-journal-typed-
 import type { BotItemNoteItem, BotItemNoteView } from '../bots/bot-item-note'
 import type { BotContextNote } from '../bots/bot-context-note'
 import type { AutomationResultNote } from '../bots/bot-automation-result-note'
+import type { NativeChatUserBashTextBlockFields } from './user-bash/native-chat-user-bash-text-block'
 
 export const NATIVE_CHAT_SOURCES = ['transcript', 'hook', 'scrape'] as const
 export type NativeChatSource = (typeof NATIVE_CHAT_SOURCES)[number]
@@ -98,7 +99,7 @@ export type NativeChatTextBlock = {
   lookAroundOff?: LookAroundOffNote
   /** Failed tidy-ups turned Tidy-up off: the line says how many and the last error. */
   tidyUpOff?: TidyUpOffNote
-} & NativeChatBotCardFields
+} & NativeChatBotCardFields & NativeChatUserBashTextBlockFields
 
 /** Tool arguments remain unknown because provider shapes differ; renderers preview the serialized payload. */
 export type NativeChatToolCallBlock = NativeChatToolCallBlockMetadata & {
