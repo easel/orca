@@ -7,6 +7,7 @@ import type { RuntimeWorktreeTerminalSleepResult } from '../../../../shared/term
 import { teardownRpcDeadline } from '../../workspaces/removal/worktree-teardown-deadline'
 import { sleptNothing } from './worktree-terminal-sleep-result'
 import type { WorktreeSleepScope } from './worktree-terminal-sleep-key'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { withoutCwdGuesses } from './worktree-pty-collection'
 // Renderer waits 15s; release the spawn fence and return verified failure before its deadline.
 const WORKTREE_TERMINAL_SLEEP_TIMEOUT_MS = 12_000
@@ -143,7 +144,10 @@ export abstract class OrcaRuntimeWithSleepResolvedWorktreeTerminals extends Orca
         return sleptNothing()
       }
       // Why before the stop: a PTY's exit clears its hook rows, and with them the session ids.
-      const resumeCapture = await this.sleepResumeRecords.capture(listWorkspaceId, livePtyIds)
+      const resumeCapture = await this.sleepResumeRecords.capture(
+        listWorkspaceId,
+        new Set([...livePtyIds].filter((ptyId) => !isUserBashTerminalId(ptyId)))
+      )
       const ptyController = this.ptyController
       if (!ptyController?.stopAndWait) {
         throw new Error('terminal_worktree_sleep_unavailable')
