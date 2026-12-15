@@ -20,7 +20,8 @@ import {
 } from '../../providers/shell-launch/windows/shell-fallback-chain'
 import {
   ORCA_CODEX_LAUNCH_PREFLIGHT_CMD_QUOTE_ENV,
-  resolveWindowsShellLaunchArgs
+  resolveWindowsShellLaunchArgs,
+  type WindowsShellLaunchArgs
 } from '../../providers/shell-launch/windows/shell-args'
 import { resolveUnixShellPath } from '../../providers/local-pty/local-pty-executable-spawn'
 import { selectShellStartupFeatures } from '../../pty/shell-startup/shell-startup-features'
@@ -42,6 +43,7 @@ import {
   resolvePtyShellPath
 } from '../shell-readiness/shell-ready'
 import { resolveWslSessionContext } from './wsl-session-context'
+import { resolveOneShotWindowsLaunch } from './one-shot-windows-launch'
 import { finalizeDaemonPtyEnvironment, rescrubDaemonPtyEnvironment } from './spawn-environment'
 import type { PtySubprocessOptions } from './pty-subprocess'
 
@@ -59,13 +61,26 @@ export function createPtyShellLaunchPlan(
   opts: PtySubprocessOptions,
   env: Record<string, string>
 ): PtyShellLaunchPlan {
-  const resolvedWslContext = resolveWslSessionContext(opts)
-  let shellPath = resolvedWslContext ? 'wsl.exe' : opts.shellOverride || resolvePtyShellPath(env)
-  let shellArgs: string[]
+  const oneShotCommand = opts.oneShotCommand
+  if (oneShotCommand !== undefined && !oneShotCommand.trim()) {
+    throw new Error('oneShotCommand must be a non-empty string')
+  }
+  if (
+    oneShotCommand !== undefined &&
+    (opts.command !== undefined || opts.launchAgent !== undefined)
+  ) {
+    throw new Error('oneShotCommand cannot be combined with command or launchAgent')
+  }
+  const hasCommand = Boolean(opts.command)
+  let cachedDefaultCwd: string | undefined
+  const getDefaultCwd = (): string => (cachedDefaultCwd ??= resolveSafePtyDefaultCwd())
+  const wsl = resolveWslSessionContext(opts)
+  let shellPath = wsl ? 'wsl.exe' : opts.shellOverride || resolvePtyShellPath(env)
+  let shellArgs: string[] = []
   let startupCommandDeliveredInShellArgs = false
   let windowsFallbackAttempts: WindowsShellSpawnAttempt[] = []
   const startupAgentRecognition = recognizeAgentProcessFromCommandLine(opts.command)
-  const requestedCwd = opts.cwd || resolveSafePtyDefaultCwd()
+  const requestedCwd = opts.cwd || getDefaultCwd()
   if (opts.command && startupAgentRecognition) {
     assertSafeAgentStartupCwd(requestedCwd, opts.command, {
       allowExplicitWindowsDriveRoot: Boolean(opts.cwd?.trim())
@@ -90,48 +105,59 @@ export function createPtyShellLaunchPlan(
           }) ?? shellPath)
         : shellPath
     }
+    if (oneShotCommand !== undefined) {
+      const r = resolveOneShotWindowsLaunch(
+        shellPath,
+        spawnCwd,
+        wsl,
+        oneShotCommand,
+        env,
+        getDefaultCwd
+      )
+      finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete, {
+        isolateEnvironment: opts.isolateEnvironment
+      })
+      return { ...r, startupCommandDeliveredInShellArgs: true, startupAgentRecognition }
+    }
+    const defaultCwd = getDefaultCwd()
+    const applyResolved = (r: WindowsShellLaunchArgs & { shellPath?: string }) =>
+      ({ shellPath, shellArgs, spawnCwd, validationCwd, startupCommandDeliveredInShellArgs } = {
+        shellPath,
+        ...r,
+        spawnCwd: r.effectiveCwd,
+        startupCommandDeliveredInShellArgs: r.startupCommandDeliveredInShellArgs === true
+      })
     if (
       pathWin32.basename(shellPath).toLowerCase() === 'cmd.exe' &&
       env.ORCA_CODEX_LAUNCH_PREFLIGHT
     ) {
       env[ORCA_CODEX_LAUNCH_PREFLIGHT_CMD_QUOTE_ENV] = '"'
     }
-    windowsFallbackAttempts = buildWindowsPowerShellSpawnAttempts({
-      shellPath,
-      cwd: spawnCwd,
-      defaultCwd: resolveSafePtyDefaultCwd(),
-      wslContext: resolvedWslContext,
-      startupCommand: opts.command,
-      resolveOptions: { env }
-    })
-    const primaryAttempt = windowsFallbackAttempts[0]
-    if (primaryAttempt) {
-      shellPath = primaryAttempt.shellPath
-      shellArgs = primaryAttempt.shellArgs
-      spawnCwd = primaryAttempt.effectiveCwd
-      validationCwd = primaryAttempt.validationCwd
-      startupCommandDeliveredInShellArgs = primaryAttempt.startupCommandDeliveredInShellArgs
-    } else {
-      const resolved = resolveWindowsShellLaunchArgs(
+    const winArgs = (c: string, ctx: Parameters<typeof resolveWindowsShellLaunchArgs>[3]) =>
+      resolveWindowsShellLaunchArgs(
         shellPath,
-        spawnCwd,
-        resolveSafePtyDefaultCwd(),
-        resolvedWslContext,
+        c,
+        defaultCwd,
+        ctx,
         opts.command,
         env.ORCA_CODEX_LAUNCH_PREFLIGHT
       )
-      shellArgs = resolved.shellArgs
-      spawnCwd = resolved.effectiveCwd
-      validationCwd = resolved.validationCwd
-      startupCommandDeliveredInShellArgs = resolved.startupCommandDeliveredInShellArgs === true
-    }
+    windowsFallbackAttempts = buildWindowsPowerShellSpawnAttempts({
+      shellPath,
+      cwd: spawnCwd,
+      defaultCwd,
+      wslContext: wsl,
+      startupCommand: opts.command,
+      resolveOptions: { env }
+    })
+    applyResolved(windowsFallbackAttempts[0] ?? winArgs(spawnCwd, wsl))
     if (isWindowsGitBashShellPath(shellPath)) {
       env.CHERE_INVOKING ??= '1'
     }
     const codexHomeWslInfo = env.CODEX_HOME ? parseWslPath(env.CODEX_HOME) : null
     if (pathWin32.basename(shellPath).toLowerCase() === 'wsl.exe') {
       if (codexHomeWslInfo) {
-        const launchWslDistro = resolvedWslContext?.distro
+        const launchWslDistro = wsl?.distro
         if (launchWslDistro && launchWslDistro !== codexHomeWslInfo.distro) {
           delete env.CODEX_HOME
           delete env.ORCA_CODEX_HOME
@@ -140,19 +166,7 @@ export function createPtyShellLaunchPlan(
           env.ORCA_CODEX_HOME = codexHomeWslInfo.linuxPath
           addWslEnvKeys(env, ['CODEX_HOME', 'ORCA_CODEX_HOME'])
           if (!launchWslDistro) {
-            const resolved = resolveWindowsShellLaunchArgs(
-              shellPath,
-              requestedCwd,
-              resolveSafePtyDefaultCwd(),
-              { distro: codexHomeWslInfo.distro },
-              opts.command,
-              env.ORCA_CODEX_LAUNCH_PREFLIGHT
-            )
-            shellArgs = resolved.shellArgs
-            spawnCwd = resolved.effectiveCwd
-            validationCwd = resolved.validationCwd
-            startupCommandDeliveredInShellArgs =
-              resolved.startupCommandDeliveredInShellArgs === true
+            applyResolved(winArgs(requestedCwd, { distro: codexHomeWslInfo.distro }))
           }
         }
       } else if (isHostCodexHomeForWsl(env.CODEX_HOME)) {
@@ -161,25 +175,21 @@ export function createPtyShellLaunchPlan(
       } else if (env.CODEX_HOME) {
         addWslEnvKeys(env, ['CODEX_HOME', 'ORCA_CODEX_HOME'])
       }
-      if (env.CLAUDE_CONFIG_DIR) {
-        addWslEnvKeys(env, ['CLAUDE_CONFIG_DIR'])
-      }
-      if (env[CLAUDE_PROFILE_POINTER_ENV]) {
-        addWslEnvKeys(env, [CLAUDE_PROFILE_POINTER_ENV, CLAUDE_INJECTED_CONFIG_DIR_ENV])
-      }
-      if (env[ORCA_HERMES_STARTUP_QUERY_ENV] !== undefined) {
-        addWslEnvKeys(env, [ORCA_HERMES_STARTUP_QUERY_ENV])
-      }
-      if (opts.env?.KITTY_WINDOW_ID !== undefined && env.KITTY_WINDOW_ID !== undefined) {
-        addWslEnvKeys(env, ['KITTY_WINDOW_ID/u'])
-      }
+      const addIf = (cond: unknown, keys: string[]) => (cond ? addWslEnvKeys(env, keys) : undefined)
+      addIf(env.CLAUDE_CONFIG_DIR, ['CLAUDE_CONFIG_DIR'])
+      addIf(env[CLAUDE_PROFILE_POINTER_ENV], [
+        CLAUDE_PROFILE_POINTER_ENV,
+        CLAUDE_INJECTED_CONFIG_DIR_ENV
+      ])
+      addIf(env[ORCA_HERMES_STARTUP_QUERY_ENV] !== undefined, [ORCA_HERMES_STARTUP_QUERY_ENV])
+      addIf(opts.env?.KITTY_WINDOW_ID !== undefined && env.KITTY_WINDOW_ID !== undefined, [
+        'KITTY_WINDOW_ID/u'
+      ])
+      addOrcaWslInteropEnv(env)
+      addWslShellReadyFeatureEnv(env, hasCommand)
     } else if (codexHomeWslInfo || isWslCodexHomeForHost(env.CODEX_HOME)) {
       delete env.CODEX_HOME
       delete env.ORCA_CODEX_HOME
-    }
-    if (pathWin32.basename(shellPath).toLowerCase() === 'wsl.exe') {
-      addOrcaWslInteropEnv(env)
-      addWslShellReadyFeatureEnv(env, Boolean(opts.command))
     }
     addTerminalHandleToWslEnv(env)
   } else {
@@ -192,36 +202,43 @@ export function createPtyShellLaunchPlan(
         `[daemon/pty] Preferred shell "${preferredShellPath}" is unavailable, fell back to "${shellPath}"`
       )
     }
-    const waitsForShellReady = Boolean(opts.command)
     delete env.ORCA_SHELL_FEATURES
-    const userShellArgs = !opts.command && !opts.launchAgent ? opts.terminalShellArgs : undefined
-    const shellLaunch = getShellLaunchConfig(
-      shellPath,
-      selectShellStartupFeatures({
+    if (oneShotCommand !== undefined) {
+      shellArgs = ['-c', oneShotCommand]
+      startupCommandDeliveredInShellArgs = true
+    } else {
+      const userShellArgs = !opts.command && !opts.launchAgent ? opts.terminalShellArgs : undefined
+      const shellLaunch = getShellLaunchConfig(
         shellPath,
-        env,
-        hasStartupCommand: Boolean(opts.command),
-        waitsForShellReady,
-        emitsStartupIdentity: waitsForShellReady
-      }),
-      {
-        hasStartupCommand: Boolean(opts.command),
-        inheritedXdgDataDirs: env.XDG_DATA_DIRS,
-        inheritedZdotdir: env.ZDOTDIR,
-        shellArgs: userShellArgs
-      }
-    )
-    Object.assign(env, shellLaunch.env)
-    shellArgs = userShellArgs ?? shellLaunch.args ?? ['-l']
+        selectShellStartupFeatures({
+          shellPath,
+          env,
+          hasStartupCommand: hasCommand,
+          waitsForShellReady: hasCommand,
+          emitsStartupIdentity: hasCommand
+        }),
+        {
+          hasStartupCommand: hasCommand,
+          inheritedXdgDataDirs: env.XDG_DATA_DIRS,
+          inheritedZdotdir: env.ZDOTDIR,
+          shellArgs: userShellArgs
+        }
+      )
+      Object.assign(env, shellLaunch.env)
+      shellArgs = userShellArgs ?? shellLaunch.args ?? ['-l']
+    }
   }
 
-  seedStartupPromptSuppressionEnv(env, {
-    hasStartupCommand: Boolean(opts.command),
-    shellPath,
-    envToDelete: opts.envToDelete
+  if (oneShotCommand === undefined) {
+    seedStartupPromptSuppressionEnv(env, {
+      hasStartupCommand: hasCommand,
+      shellPath,
+      envToDelete: opts.envToDelete
+    })
+  }
+  finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete, {
+    isolateEnvironment: opts.isolateEnvironment
   })
-  finalizeDaemonPtyEnvironment(env, opts.env, opts.envToDelete)
-
   return {
     shellPath,
     shellArgs,

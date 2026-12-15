@@ -91,6 +91,8 @@ export type RuntimePtyController = {
     rows: number
     cwd?: string
     command?: string
+    oneShotCommand?: string
+    isolateEnvironment?: boolean
     launchAgent?: TuiAgent
     trustWorktreeId?: string
     launchConfig?: WorktreeStartupLaunch['launchConfig']

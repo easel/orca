@@ -55,9 +55,16 @@ export async function prepareRuntimePtySpawn(
   if (freshSpawnRecovery) {
     await freshSpawnRecovery
   }
-  ctx.isClaudeLaunch = !ctx.preAdoptedStablePane && isClaudeLaunchCommand(args.command)
+  ctx.isClaudeLaunch =
+    !ctx.preAdoptedStablePane && !args.isolateEnvironment && isClaudeLaunchCommand(args.command)
   ctx.isDaemonHostSpawn =
     !(ctx.provider instanceof LocalPtyProvider) && !routesFreshSpawnsToLocalProvider(ctx.provider)
+  if (
+    (args.oneShotCommand !== undefined || args.isolateEnvironment === true) &&
+    (!ctx.isDaemonHostSpawn || Boolean(args.connectionId))
+  ) {
+    throw new Error('one_shot_isolation_requires_daemon')
+  }
   ctx.callerRequestedSessionId = args.sessionId
   ctx.requestedSessionId =
     ctx.callerRequestedSessionId ??
@@ -107,9 +114,11 @@ export async function prepareRuntimePtySpawn(
   ctx.gitBashAvailable = target.gitBashAvailable
   ctx.wslHoldReadAnchor = target.wslHoldReadAnchor
   ctx.codexSelectionTarget = target.codexSelectionTarget
-  args.env = withClaudeProfileTerminalEnv(args.env, ctx.codexSelectionTarget)
+  if (!args.isolateEnvironment) {
+    args.env = withClaudeProfileTerminalEnv(args.env, ctx.codexSelectionTarget)
+  }
   ctx.claudeAuth =
-    ctx.isClaudeLaunch && ctx.deps.prepareClaudeAuth
+    !args.isolateEnvironment && ctx.isClaudeLaunch && ctx.deps.prepareClaudeAuth
       ? await ctx.deps.prepareClaudeAuth(ctx.codexSelectionTarget)
       : null
 
@@ -133,6 +142,11 @@ export async function prepareRuntimePtySpawn(
       ...(args.expectedSourceBinding ? { expectedSourceBinding: args.expectedSourceBinding } : {}),
       ...(args.placement ? { placement: args.placement } : {})
     }
+  }
+  if (args.isolateEnvironment === true) {
+    ctx.env = args.env ? { ...args.env } : undefined
+    ctx.launchCommand = args.command
+    return null
   }
   ctx.env = ctx.claudeAuth ? { ...args.env, ...ctx.claudeAuth.envPatch } : args.env
   ctx.requestedAgentTeamsPath = ctx.env?.ORCA_AGENT_TEAMS_TEAM_ID

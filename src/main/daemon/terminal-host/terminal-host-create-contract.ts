@@ -20,6 +20,8 @@ export type CreateOrAttachOptions = {
   env?: Record<string, string>
   envToDelete?: string[]
   command?: string
+  oneShotCommand?: string
+  isolateEnvironment?: boolean
   startupNotice?: string
   startupCommandDelivery?: StartupCommandDelivery
   launchAgent?: TuiAgent
@@ -40,7 +42,12 @@ export type CreateOrAttachOptions = {
   }
   streamClient: {
     onData: (data: string, rawLength?: number, transformed?: boolean, seq?: number) => void
-    onExit: (code: number, incarnationId: PtyIncarnationId, cause?: TerminalExitCause) => void
+    onExit: (
+      code: number,
+      incarnationId: PtyIncarnationId,
+      cause?: TerminalExitCause,
+      oneShotOutput?: string
+    ) => void
     /** The child may still run, but its PTY master no longer takes input. */
     onInputClosed?: (incarnationId: PtyIncarnationId) => void
   }
@@ -65,4 +72,9 @@ export type CreateOrAttachResult = {
   cwdReadableByDaemon?: boolean
   /** The live child can no longer take input through its PTY master. */
   inputClosed?: true
+  /** One-shot command exited before spawn publication finished; carries its snapshot and exit code. */
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
+  exitCause?: TerminalExitCause
+  oneShotOutput?: string
 }

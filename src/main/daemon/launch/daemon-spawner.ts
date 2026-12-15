@@ -42,6 +42,8 @@ export type DaemonProcessHandle = {
   quarantine?: 'host-image-severed'
   adopted?: true
   releaseAdoptionLease?: () => void
+  /** In-memory per-launch desktop capability held only when this process spawned the daemon. */
+  oneShotIsolationAuthToken?: string
   shutdown(): Promise<void>
 }
 

@@ -177,6 +177,7 @@ async function runRestartDaemon(
     runtimeDir,
     packagedAppVersion: currentSpawner.staleDaemonRecycleVersion,
     historyPath: getHistoryDir(),
+    oneShotIsolationAuthToken: () => currentSpawner.getHandle()?.oneShotIsolationAuthToken,
     respawn: async (reason: DaemonRespawnReason) => {
       // A wedged daemon can look dead here; launch reports the proven replacement cause after recovery.
       if (reason === 'daemon_died') {

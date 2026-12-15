@@ -52,6 +52,8 @@ export type PendingDaemonSpawnOperation = {
   exitsBySessionId: Map<string, Omit<DaemonPtyRouterExitEvent, 'id'>[]>
   ignoredExitIncarnationIds: Set<string>
   ignoreNextExit: boolean
+  /** Attach-only reattach must not own a one-shot completion. */
+  attachOnly?: true
 }
 
 export type HistoryRecoveryContext = {
@@ -95,6 +97,7 @@ export abstract class DaemonPtyRuntimeState {
   protected historyManager: HistoryManager | null
   protected historyReader: HistoryReader | null
   protected respawnFn: DaemonPtyAdapterOptions['respawn'] | null
+  protected oneShotIsolationAuthTokenSource: DaemonPtyAdapterOptions['oneShotIsolationAuthToken']
   protected runtimeDir: string | null
   protected packagedAppVersion: string | null
   protected pendingRespawnAdoptionRelease: (() => void) | null = null
@@ -241,6 +244,7 @@ export abstract class DaemonPtyRuntimeState {
       : null
     this.historyReader = opts.historyPath ? new HistoryReader(opts.historyPath) : null
     this.respawnFn = opts.respawn ?? null
+    this.oneShotIsolationAuthTokenSource = opts.oneShotIsolationAuthToken
     this.readRunningWslDistros = opts.readRunningWslDistros
     this.wslBridgeBootIdentity = opts.wslBridgeBootIdentity ?? new WslBridgeBootIdentity()
     this.runtimeDir = opts.runtimeDir ?? opts.profileScope ?? null

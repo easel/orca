@@ -1,12 +1,57 @@
 import { describe, expect, it } from 'vitest'
 import {
   applyMentionSuggestion,
-  deriveComposerAutocomplete
+  deriveComposerAutocomplete,
+  parseComposerBashCommand
 } from './native-chat-composer-autocomplete'
 
-function autocompleteAtEnd(draft: string) {
-  return deriveComposerAutocomplete(draft, draft.length, [])
+function autocompleteAtEnd(draft: string, bashToggled = false) {
+  return deriveComposerAutocomplete(
+    draft,
+    draft.length,
+    [],
+    [],
+    null,
+    undefined,
+    null,
+    undefined,
+    undefined,
+    undefined,
+    bashToggled
+  )
 }
+
+describe('parseComposerBashCommand', () => {
+  it.each([
+    ['! ls -la', false, 'ls -la'],
+    ['  !pwd', false, 'pwd'],
+    ['! echo hi\nworld', false, 'echo hi\nworld'],
+    ['ls', true, 'ls'],
+    ['  tree  ', true, 'tree']
+  ])('parses %s when toggled=%s as %s', (draft, toggled, command) => {
+    expect(parseComposerBashCommand(draft, toggled)).toEqual({ active: true, command })
+  })
+
+  it('stays inactive without a leading bang or toggle', () => {
+    expect(parseComposerBashCommand('ls', false)).toEqual({ active: false, command: '' })
+    expect(parseComposerBashCommand('/clear', false)).toEqual({ active: false, command: '' })
+  })
+})
+
+describe('bash mode autocomplete suppression', () => {
+  it.each(['! ls', '!/usr/bin', '!$HOME', '!@file'])(
+    'closes menus for %s with a leading bang',
+    (draft) => {
+      expect(autocompleteAtEnd(draft)).toEqual({ mode: 'none' })
+    }
+  )
+
+  it('closes slash, dollar, and mention menus while bash mode is toggled', () => {
+    expect(autocompleteAtEnd('/clear', true)).toEqual({ mode: 'none' })
+    expect(autocompleteAtEnd('$skills', true)).toEqual({ mode: 'none' })
+    expect(autocompleteAtEnd('@src', true)).toEqual({ mode: 'none' })
+  })
+})
 
 describe('mention trigger', () => {
   it.each(['帮我看看@ma', '了解，@ma', '見て@ma', '확인@ma', '𠀀@ma'])(

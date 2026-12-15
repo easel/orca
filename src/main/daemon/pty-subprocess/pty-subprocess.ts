@@ -28,6 +28,10 @@ export type PtySubprocessOptions = {
   env?: Record<string, string>
   envToDelete?: string[]
   command?: string
+  /** Run a single user-shell command and exit with its status (no interactive wrapper). */
+  oneShotCommand?: string
+  /** Start strictly from opts.env without merging daemon process.env or injecting hook vars. */
+  isolateEnvironment?: boolean
   startupCommandDelivery?: StartupCommandDelivery
   launchAgent?: TuiAgent
   shellOverride?: string
@@ -98,6 +102,7 @@ export async function createPtySubprocess(opts: PtySubprocessOptions): Promise<S
         // User-configured shell args can carry a command (`pwsh -Command ...`); never respawn those.
         primaryArgsRespawnSafe:
           !launch.startupCommandDeliveredInShellArgs && !opts.terminalShellArgs?.length,
+        preserveChildExitStatus: opts.oneShotCommand !== undefined,
         onMacosTccSpawnStrategy: opts.onMacosTccSpawnStrategy,
         ...(opts.cancelSignal ? { signal: opts.cancelSignal } : {})
       })
@@ -130,6 +135,7 @@ export async function createPtySubprocess(opts: PtySubprocessOptions): Promise<S
       requestedCwd: opts.cwd,
       sessionId: opts.sessionId,
       startupAgentRecognition: launch.startupAgentRecognition,
+      ...(opts.oneShotCommand !== undefined ? { retainStartupOutput: true } : {}),
       // Claimed here, synchronously with the handle's own subscription, so no event falls between.
       ...(spawned.claimStartupEvents ? { startupEvents: spawned.claimStartupEvents() } : {})
     })

@@ -1,3 +1,5 @@
+import { SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV } from '../../../../shared/agent-launch/startup/setup-agent-sequencing'
+import type { TerminalWorkspaceLaunchScope } from '../../orchestration/terminal-authority/structured-sessions/runtime-legacy-worker-terminal-recovery-types'
 import type { TerminalCreateOptions } from './terminal-create-options'
 import type { SpawnIntent } from '../../../../shared/terminal/pty/admission/spawn-admission-contract'
 import type { PaneSpawnOperation } from '../../../ipc/pty/pane/pane-spawn-operation'
@@ -36,6 +38,70 @@ function callerSpawnScope(
   }
 }
 
+export function resolveFreshSpawnEnv(args: {
+  isolateEnvironment: boolean
+  baseEnv: Record<string, string>
+  sequencedStartupCommand: string | undefined
+  agentTeamsEnv: Record<string, string> | undefined
+  buildWorkspaceEnv: (
+    baseEnv: Record<string, string>,
+    agentTeamsEnv?: Record<string, string>
+  ) => Record<string, string>
+}): Record<string, string> {
+  if (args.isolateEnvironment) {
+    return args.baseEnv
+  }
+  const env = args.sequencedStartupCommand
+    ? { ...args.baseEnv, [SETUP_AGENT_SEQUENCE_STARTUP_COMMAND_ENV]: args.sequencedStartupCommand }
+    : args.baseEnv
+  return args.buildWorkspaceEnv(env, args.agentTeamsEnv)
+}
+
+export function oneShotEarlyExitFields(
+  launchOpts: Pick<TerminalCreateOptions, 'oneShotCommand'>,
+  result: {
+    exitedBeforeSpawnReply?: true
+    exitCode?: number
+    snapshot?: string
+    snapshotCols?: number
+    snapshotRows?: number
+    isAlternateScreen?: boolean
+  }
+): {
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
+  snapshot?: string
+  snapshotCols?: number
+  snapshotRows?: number
+  isAlternateScreen?: boolean
+} {
+  if (launchOpts.oneShotCommand === undefined || result.exitedBeforeSpawnReply !== true) {
+    return {}
+  }
+  return {
+    exitedBeforeSpawnReply: true as const,
+    ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+    ...(result.snapshot !== undefined ? { snapshot: result.snapshot } : {}),
+    ...(result.snapshotCols !== undefined ? { snapshotCols: result.snapshotCols } : {}),
+    ...(result.snapshotRows !== undefined ? { snapshotRows: result.snapshotRows } : {}),
+    ...(result.isAlternateScreen !== undefined
+      ? { isAlternateScreen: result.isAlternateScreen }
+      : {})
+  }
+}
+
+export function assertTerminalCreateSelector(
+  selector: string | undefined,
+  opts: Pick<TerminalCreateOptions, 'startupAgent' | 'oneShotCommand' | 'isolateEnvironment'>
+): void {
+  if (opts.startupAgent && selector === undefined) {
+    throw new Error(`startupAgent ${opts.startupAgent} requires a workspace selector.`)
+  }
+  if ((opts.oneShotCommand !== undefined || opts.isolateEnvironment) && selector === undefined) {
+    throw new Error('oneShotCommand and isolateEnvironment require a workspace selector.')
+  }
+}
+
 export function terminalSpawnOptions({
   launchOpts,
   workspace,
@@ -48,7 +114,7 @@ export function terminalSpawnOptions({
   operation
 }: {
   launchOpts: TerminalCreateOptions
-  workspace: { id: string }
+  workspace: TerminalWorkspaceLaunchScope
   preAllocatedHandle: string
   tabId: string
   leafId: string
@@ -58,6 +124,25 @@ export function terminalSpawnOptions({
   operation: PaneSpawnOperation
 }) {
   return {
+    ...(launchOpts.oneShotCommand !== undefined
+      ? { oneShotCommand: launchOpts.oneShotCommand }
+      : {}),
+    ...(launchOpts.isolateEnvironment === true ? { isolateEnvironment: true } : {}),
+    launchAgent: launchOpts.launchAgent,
+    ...(launchOpts.trustWorktreeId ? { trustWorktreeId: launchOpts.trustWorktreeId } : {}),
+    ...(launchOpts.appliedSessionOptions
+      ? { appliedSessionOptions: launchOpts.appliedSessionOptions }
+      : {}),
+    commandDelivery: 'provider' as const,
+    startupCommandDelivery: launchOpts.startupCommandDelivery,
+    resumeProviderSession: launchOpts.resumeProviderSession,
+    ...(launchOpts.resumeOrigin ? { resumeOrigin: launchOpts.resumeOrigin } : {}),
+    telemetry: launchOpts.telemetry,
+    connectionId: workspace.connectionId,
+    resolvedWorkspace: workspace,
+    preAllocatedHandle,
+    tabId,
+    leafId,
     ...spawnShellInputs(launchOpts),
     ...(terminalColorQueryReplies ? { terminalColorQueryReplies } : {}),
     ...launcherSpawnArgs,

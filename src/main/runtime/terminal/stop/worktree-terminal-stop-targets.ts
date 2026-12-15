@@ -17,6 +17,8 @@ import { mainHoldsTerminal } from '../surface/main-pane-verdict'
 import type { ResolvedWorktree } from '../../workspaces/catalog/runtime-worktree-path-identity'
 import { PTY_CONTROLLER_LIST_TIMEOUT_MS } from '../lifecycle/pty-controller-inventory-budget'
 import { markPaneSleeping } from '../surface/pane-start-statuses'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
+import { skipOwnedUserBashPty } from '../records/pty-audience'
 
 // Overlapping inventories can invalidate post-stop checks; retry within a fresh list budget before calling confirmed exits unverifiable.
 const POST_STOP_LIVENESS_RETRY_MS = PTY_CONTROLLER_LIST_TIMEOUT_MS
@@ -25,6 +27,18 @@ const POST_STOP_LIVENESS_RETRY_DELAY_MS = 100
 export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaRuntimeWithTerminalSleepSnapshot {
   protected abstract issueHandle(leaf: RuntimeLeafRecord): string
   abstract assertAgentSleepAdmitted(ptyId: string): void
+
+  async stopUnrecordedUserBashPty(ptyId: string): Promise<boolean> {
+    if (!isUserBashTerminalId(ptyId)) {
+      return false
+    }
+    if (this.ptyController?.stopAndWait) {
+      if (await this.ptyController.stopAndWait(ptyId)) {
+        return true
+      }
+    }
+    return Boolean(this.ptyController?.kill(ptyId))
+  }
 
   async stopExactTerminalsForWorktree(
     worktreeSelector: string,
@@ -153,7 +167,8 @@ export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaR
     worktreeId: string,
     list: PtyList | 'every',
     freshPtyIds?: ReadonlySet<string>,
-    hostFence?: WorktreePtyHostFence
+    hostFence?: WorktreePtyHostFence,
+    includeOwnedUserBash = false
   ): Set<string> {
     const ptyIds = new Set<string>()
     for (const leaf of this.leaves.values()) {
@@ -189,6 +204,7 @@ export abstract class OrcaRuntimeWithStopExactTerminalsForWorktree extends OrcaR
     for (const ptyId of ptyIds) {
       const pty = this.ptysById.get(ptyId)
       if (
+        skipOwnedUserBashPty(ptyId, includeOwnedUserBash) ||
         !ptyInList(pty, list) ||
         (hostFence && !worktreePtyBelongsToHost(ptyId, pty?.connectionId, hostFence))
       ) {

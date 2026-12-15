@@ -438,6 +438,7 @@ const NOT_LAYOUT_WRITES = new Set([
   'agentSession.conversationOutline',
   'agentSession.createSupport',
   'agentSession.earlierOperations',
+  'agentSession.excludeUserBash',
   'agentSession.find',
   // Ends a removed host's chat processes; their tabs stay as the layout holds them.
   'agentSession.endHostChats',
@@ -479,6 +480,7 @@ const NOT_LAYOUT_WRITES = new Set([
   'agentSession.setTargetSelection',
   'agentSession.signInEnv',
   'agentSession.skipAsyncQuestions',
+  'agentSession.startUserBash',
   'agentSession.threadGoal',
   'agentSession.toolCaller',
   'agentSession.unsubscribe'

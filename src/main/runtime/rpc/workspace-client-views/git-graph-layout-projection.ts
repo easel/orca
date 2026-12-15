@@ -1,6 +1,10 @@
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { GIT_GRAPH_TAB_CAPABILITY } from '../../../../shared/source-control/runtime/git-graph-capabilities'
 import { visibleGroupTree } from '../../../../shared/workspace-layout/client-views/workspace-layout-client-visibility'
-import type { PublishedWorkspaceLayout } from '../../../../shared/workspace-layout/published-layout/workspace-layout-published'
+import type {
+  PublishedTab,
+  PublishedWorkspaceLayout
+} from '../../../../shared/workspace-layout/published-layout/workspace-layout-published'
 import {
   applyPublishedLayoutRecordChanges,
   splitPublishedLayout,
@@ -14,14 +18,29 @@ export function readsGitGraph(capabilities?: readonly string[]): boolean {
   return capabilities?.includes(GIT_GRAPH_TAB_CAPABILITY) === true
 }
 
+function hidesUserBashTab(tab: Pick<PublishedTab, 'id' | 'kind' | 'entityId'>): boolean {
+  return (
+    isUserBashTerminalId(tab.id) || (tab.kind === 'terminal' && isUserBashTerminalId(tab.entityId))
+  )
+}
+
 export function projectGitGraphLayout(
   layout: PublishedWorkspaceLayout,
   hiddenKinds: ReadonlySet<PublishedWorkspaceLayout['tabs'][number]['kind']> = new Set([
     'git-graph'
-  ])
+  ]),
+  hideUserBash = false
 ): PublishedWorkspaceLayout {
   const hidden = new Set(
-    layout.tabs.filter((tab) => hiddenKinds.has(tab.kind)).map((tab) => tab.id)
+    layout.tabs
+      .filter(
+        (tab) =>
+          hiddenKinds.has(tab.kind) ||
+          (hideUserBash &&
+            (hidesUserBashTab(tab) ||
+              tab.terminal?.panes.some((pane) => isUserBashTerminalId(pane.ptyId))))
+      )
+      .map((tab) => tab.id)
   )
   if (!hidden.size) {
     return layout
@@ -45,18 +64,24 @@ export function projectGitGraphLayout(
 export function createGitGraphFrameProjection(
   hiddenKinds: ReadonlySet<PublishedWorkspaceLayout['tabs'][number]['kind']> = new Set([
     'git-graph'
-  ])
+  ]),
+  hideUserBash = false
 ) {
   const presence = new WeakMap<PublishedLayoutRecords['tabs'], boolean>()
   const hasHidden = (records: PublishedLayoutRecords | undefined): boolean => {
     if (!records) {
       return false
     }
+    if (hideUserBash && records.bindings.some((pane) => isUserBashTerminalId(pane.ptyId))) {
+      return true
+    }
     const cached = presence.get(records.tabs)
     if (cached !== undefined) {
       return cached
     }
-    const found = records.tabs.some((tab) => hiddenKinds.has(tab.kind))
+    const found = records.tabs.some(
+      (tab) => hiddenKinds.has(tab.kind) || (hideUserBash && hidesUserBashTab(tab))
+    )
     presence.set(records.tabs, found)
     return found
   }
@@ -75,12 +100,12 @@ export function createGitGraphFrameProjection(
           ...frame,
           workspaces: frame.workspaces.map(({ key, layout }) => {
             layouts.set(key, splitPublishedLayout(layout))
-            return { key, layout: projectGitGraphLayout(layout, hiddenKinds) }
+            return { key, layout: projectGitGraphLayout(layout, hiddenKinds, hideUserBash) }
           })
         }
       case 'workspace':
         layouts.set(frame.key, splitPublishedLayout(frame.layout))
-        return { ...frame, layout: projectGitGraphLayout(frame.layout, hiddenKinds) }
+        return { ...frame, layout: projectGitGraphLayout(frame.layout, hiddenKinds, hideUserBash) }
       case 'records':
         return {
           ...frame,
@@ -98,12 +123,16 @@ export function createGitGraphFrameProjection(
             if (!hasHidden(before) && !hasHidden(after)) {
               return [change]
             }
-            const projected = projectGitGraphLayout(joinPublishedLayout(after), hiddenKinds)
+            const projected = projectGitGraphLayout(
+              joinPublishedLayout(after),
+              hiddenKinds,
+              hideUserBash
+            )
             const diff = diffPublishedLayouts(
               change.key,
               before
                 ? indexPublishedLayout(
-                    projectGitGraphLayout(joinPublishedLayout(before), hiddenKinds)
+                    projectGitGraphLayout(joinPublishedLayout(before), hiddenKinds, hideUserBash)
                   )
                 : null,
               indexPublishedLayout(projected),

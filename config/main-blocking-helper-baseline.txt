@@ -418,8 +418,9 @@
 8 src/main/daemon/providers/routing/daemon-newer-protocol-hold.ts
 1 src/main/daemon/providers/wsl/daemon-wsl-bridge-boot-identity.ts
 1 src/main/daemon/pty-subprocess/native-pty-spawn.ts
+1 src/main/daemon/pty-subprocess/one-shot-windows-launch.ts # one-shot Bash Mode launch resolves its Windows shell once per command
 5 src/main/daemon/pty-subprocess/pty-subprocess.ts
-5 src/main/daemon/pty-subprocess/shell-launch-plan.ts # daemon PTY child: pwsh file checks replace the removed pwsh -Version launch probe
+6 src/main/daemon/pty-subprocess/shell-launch-plan.ts # daemon PTY child: pwsh file checks replace the removed pwsh -Version launch probe; one-shot Windows launch resolves its shell once per Bash Mode command
 3 src/main/daemon/pty-subprocess/spawn-file-child-processes.ts
 2 src/main/daemon/pty-subprocess/spawn-file-foreground-process.ts
 10 src/main/daemon/pty-subprocess/spawn-preflight.ts
@@ -748,6 +749,7 @@
 1 src/main/native-chat/transcript-filesystem/process/wsl-transcript-fs-process-spawn.ts
 2 src/main/native-chat/transcript-filesystem/wsl-transcript-fs-access.ts
 2 src/main/native-chat/transcript-history/codex/codex-rollout-history-source.ts
+1 src/main/native-chat/user-bash/user-bash-pty-launch.ts # one-shot Bash Mode launch resolves its shell once per command, off the render path
 1 src/main/network/macos-tailscale-dns-diagnostic.ts
 3 src/main/node-runtime/managed-runtime-installation.ts
 1 src/main/node-runtime/managed-runtime-release-install.ts

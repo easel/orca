@@ -45,6 +45,10 @@ export type PtySpawnLaunchOptionsInput = {
   /** Mutated: OpenCode prep may add the keys its launch must drop. */
   envToDelete: string[]
   launchCommand: string | undefined
+  /** Internal-only: never forwarded from renderer `pty:spawn` IPC args. */
+  oneShotCommand?: string
+  /** Internal-only: skips agent/project/history env injection and preserves isolation at spawn. */
+  isolateEnvironment?: boolean
   cwd: string | undefined
   /** Window only: the renderer validated cwd; a daemon re-validates it in its own process. */
   prevalidatedCwd?: string
@@ -85,6 +89,7 @@ export async function assemblePtySpawnLaunchOptions(input: PtySpawnLaunchOptions
     process.platform === 'win32' && input.gitBashAvailable !== undefined
       ? (resolveAvailableWindowsTerminalShell(shell, input.gitBashAvailable) ?? shell)
       : resolveEffectiveWindowsTerminalShellAsync(shell)
+  const isolateEnvironment = input.isolateEnvironment === true
   const effectiveShellOverride =
     shouldResolveLocalGitBash && input.shellOverride !== undefined
       ? await resolveLocalShell(input.shellOverride)
@@ -101,50 +106,59 @@ export async function assemblePtySpawnLaunchOptions(input: PtySpawnLaunchOptions
       terminalWindowsShell: effectiveWindowsShell
     })
   )
-  const openCodeLaunch = await prepareOpenCodePtyLaunch({
-    command: input.launchCommand,
-    agent: launchAgent,
-    env: input.env,
-    envToDelete: input.envToDelete,
-    cwd: input.cwd,
-    connectionId,
-    isFreshLaunch: !input.preAdoptedStablePane && input.launchCommand !== undefined,
-    shell,
-    ...(input.codexRuntime === 'wsl'
-      ? { wsl: { distro: input.expectedWslDistro ?? undefined } }
-      : {})
-  })
   const settings = input.getSettings?.()
-  const env = { ...openCodeLaunch.env }
-  const inlineImagesEnabled = applyTerminalImageEnvironment(
-    env,
-    input.envToDelete,
-    launchAgent,
-    settings?.terminalInlineImages,
-    input.headlessHost
-  )
-  const mcp = await withSpawnTerminalMcpServers(input, {
-    launchAgent,
-    command: openCodeLaunch.command,
-    env,
-    shell,
-    connectionId
-  })
-  const pluginDir = !connectionId ? env.ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR : undefined
-  const viewedCommand =
-    pluginDir && mcp.command
-      ? withClaudeAgentViewPlugin(mcp.command, pluginDir, shell)
-      : mcp.command
-  // Claude exits as root on its bypass switch; only a shell on this host shares main's uid.
-  const rootLaunch = planClaudeRootLaunch({
-    command: viewedCommand,
-    agent: launchAgent,
-    shell,
-    isRoot: !connectionId && input.codexRuntime !== 'wsl' && process.getuid?.() === 0,
-    env: [env, process.env]
-  })
-  const launchCommand = rootLaunch?.command ?? viewedCommand
-  promoteAgentTeamsShimPath(env, input.requestedAgentTeamsPath)
+  let env: Record<string, string> = { ...input.env }
+  let inlineImagesEnabled = false
+  let terminalMcp: TerminalMcpPaneLaunch | null = null
+  let rootLaunch: ReturnType<typeof planClaudeRootLaunch> = null
+  let launchCommand = input.launchCommand
+  if (!isolateEnvironment) {
+    const openCodeLaunch = await prepareOpenCodePtyLaunch({
+      command: input.launchCommand,
+      agent: launchAgent,
+      env: input.env,
+      envToDelete: input.envToDelete,
+      cwd: input.cwd,
+      connectionId,
+      isFreshLaunch: !input.preAdoptedStablePane && input.launchCommand !== undefined,
+      shell,
+      ...(input.codexRuntime === 'wsl'
+        ? { wsl: { distro: input.expectedWslDistro ?? undefined } }
+        : {})
+    })
+    env = { ...openCodeLaunch.env }
+    inlineImagesEnabled = applyTerminalImageEnvironment(
+      env,
+      input.envToDelete,
+      launchAgent,
+      settings?.terminalInlineImages,
+      input.headlessHost
+    )
+    const mcp = await withSpawnTerminalMcpServers(input, {
+      launchAgent,
+      command: openCodeLaunch.command,
+      env,
+      shell,
+      connectionId
+    })
+    terminalMcp = mcp.pane
+    const pluginDir = !connectionId ? env.ORCA_CLAUDE_AGENT_VIEW_PLUGIN_DIR : undefined
+    const viewedCommand =
+      pluginDir && mcp.command
+        ? withClaudeAgentViewPlugin(mcp.command, pluginDir, shell)
+        : mcp.command
+    // Claude exits as root on its bypass switch; only a shell on this host shares main's uid.
+    rootLaunch = planClaudeRootLaunch({
+      command: viewedCommand,
+      agent: launchAgent,
+      shell,
+      isRoot: !connectionId && input.codexRuntime !== 'wsl' && process.getuid?.() === 0,
+      env: [env, process.env]
+    })
+    launchCommand = rootLaunch?.command ?? viewedCommand
+    promoteAgentTeamsShimPath(env, input.requestedAgentTeamsPath)
+  }
+  const startupIngress = getStartupTerminalIngressIntent(args)
   const spawnOptions: PtySpawnOptions = {
     cols: args.cols,
     rows: args.rows,
@@ -153,104 +167,97 @@ export async function assemblePtySpawnLaunchOptions(input: PtySpawnLaunchOptions
       ? { prevalidatedCwd: input.prevalidatedCwd }
       : {}),
     env,
-    historyIsolationEnabled:
-      input.historyIsolationEnabled ?? settings?.terminalScopeHistoryByWorktree ?? true,
+    historyIsolationEnabled: isolateEnvironment
+      ? false
+      : (input.historyIsolationEnabled ?? settings?.terminalScopeHistoryByWorktree ?? true),
     ...(input.isNewSession ? { isNewSession: true } : {}),
-    envToDelete: input.envToDelete
-  }
-  if (!connectionId && !input.isDaemonHostSpawn) {
-    spawnOptions.codexHomePathOverride = { value: input.selectedCodexHomePath }
-  }
-  const noDaemonLaunch = planCodexNoDaemonLaunch({
-    command: launchCommand,
-    executesOnThisHost: !connectionId && input.codexRuntime !== 'wsl',
-    shellOverride: effectiveShellOverride,
-    env,
     envToDelete: input.envToDelete,
-    cwd: input.cwd
-  })
+    ...(isolateEnvironment ? { isolateEnvironment: true } : {}),
+    ...(input.oneShotCommand !== undefined ? { oneShotCommand: input.oneShotCommand } : {}),
+    ...(!isolateEnvironment && !connectionId && !input.isDaemonHostSpawn
+      ? { codexHomePathOverride: { value: input.selectedCodexHomePath } }
+      : {}),
+    ...(rootLaunch ? { startupNotice: rootLaunch.notice } : {}),
+    ...(args.commandDelivery !== undefined ? { commandDelivery: args.commandDelivery } : {}),
+    ...(args.startupCommandDelivery !== undefined
+      ? { startupCommandDelivery: args.startupCommandDelivery }
+      : {}),
+    ...(!isolateEnvironment && launchAgent ? { launchAgent } : {}),
+    ...(args.worktreeId !== undefined ? { worktreeId: args.worktreeId } : {}),
+    ...(input.spawnIntent ? { spawnIntent: input.spawnIntent } : {}),
+    ...(startupIngress ? { startupIngress } : {}),
+    ...(input.paneKey ? { paneKey: input.paneKey } : {}),
+    ...(typeof args.tabId === 'string' && args.tabId.length > 0 && args.tabId.length <= 512
+      ? { tabId: args.tabId }
+      : {}),
+    ...(input.sessionId !== undefined ? { sessionId: input.sessionId } : {}),
+    ...(!connectionId && effectiveShellOverride !== undefined
+      ? { shellOverride: effectiveShellOverride }
+      : {})
+  }
+  const noDaemonLaunch = isolateEnvironment
+    ? null
+    : planCodexNoDaemonLaunch({
+        command: launchCommand,
+        executesOnThisHost: !connectionId && input.codexRuntime !== 'wsl',
+        shellOverride: effectiveShellOverride,
+        env,
+        envToDelete: input.envToDelete,
+        cwd: input.cwd
+      })
   const command = noDaemonLaunch ? await noDaemonLaunch : launchCommand
   if (command !== undefined) {
     spawnOptions.command =
-      !connectionId && inlineImagesEnabled && !input.envToDelete.includes('KITTY_WINDOW_ID')
+      !isolateEnvironment &&
+      !connectionId &&
+      inlineImagesEnabled &&
+      !input.envToDelete.includes('KITTY_WINDOW_ID')
         ? withCodexStartupImageCommand(command, shell)
         : command
   }
-  if (rootLaunch) {
-    spawnOptions.startupNotice = rootLaunch.notice
-  }
-  if (args.commandDelivery !== undefined) {
-    spawnOptions.commandDelivery = args.commandDelivery
-  }
-  if (args.startupCommandDelivery !== undefined) {
-    spawnOptions.startupCommandDelivery = args.startupCommandDelivery
-  }
-  if (launchAgent) {
-    spawnOptions.launchAgent = launchAgent
-  }
-  if (args.worktreeId !== undefined) {
-    spawnOptions.worktreeId = args.worktreeId
-  }
-  if (input.spawnIntent) {
-    spawnOptions.spawnIntent = input.spawnIntent
-  }
-  const startupIngress = getStartupTerminalIngressIntent(args)
-  if (startupIngress) {
-    spawnOptions.startupIngress = startupIngress
-  }
-  const trustWrite = applyAgentWorkspaceTrustToSpawn({
-    launchAgent: args.launchAgent,
-    worktreeId: args.worktreeId,
-    trustWorktreeId: args.trustWorktreeId,
-    cwd: input.cwd,
-    store: input.store,
-    isFreshLaunch: !input.preAdoptedStablePane && launchCommand !== undefined,
-    settings: input.getSettings?.(),
-    env,
-    claudeAuth: input.claudeAuth,
-    wslDistro: input.expectedWslDistro,
-    connectionId: connectionId ?? null,
-    codexHome: input.selectedCodexHomePath,
-    spawnOptions
-  })
-  if (trustWrite) {
-    await trustWrite
-  }
-  if (input.paneKey) {
-    spawnOptions.paneKey = input.paneKey
-  }
-  if (typeof args.tabId === 'string' && args.tabId.length > 0 && args.tabId.length <= 512) {
-    spawnOptions.tabId = args.tabId
-  }
-  if (input.sessionId !== undefined) {
-    spawnOptions.sessionId = input.sessionId
-  }
+  const trustWrite = isolateEnvironment
+    ? null
+    : applyAgentWorkspaceTrustToSpawn({
+        launchAgent: args.launchAgent,
+        worktreeId: args.worktreeId,
+        trustWorktreeId: args.trustWorktreeId,
+        cwd: input.cwd,
+        store: input.store,
+        isFreshLaunch: !input.preAdoptedStablePane && launchCommand !== undefined,
+        settings: input.getSettings?.(),
+        env,
+        claudeAuth: input.claudeAuth,
+        wslDistro: input.expectedWslDistro,
+        connectionId: connectionId ?? null,
+        codexHome: input.selectedCodexHomePath,
+        spawnOptions
+      })
+  await trustWrite
   if (!connectionId) {
-    await injectTerminalProjectEnv({
-      store: input.store,
-      worktreeId: args.worktreeId,
-      spawnOptions,
-      env
-    })
-    // Daemon spawns must honor saved Windows shell preference too.
-    if (effectiveShellOverride !== undefined) {
-      spawnOptions.shellOverride = effectiveShellOverride
+    if (!isolateEnvironment) {
+      await injectTerminalProjectEnv({
+        store: input.store,
+        worktreeId: args.worktreeId,
+        spawnOptions,
+        env
+      })
     }
-    spawnOptions.terminalShellArgs = resolveConfiguredTerminalShellArgs({
-      connectionId,
-      requestedShellOverride: args.shellOverride,
-      launchCommand,
-      settings: input.getSettings?.()
-    })
+    if (!isolateEnvironment && input.oneShotCommand === undefined) {
+      spawnOptions.terminalShellArgs = resolveConfiguredTerminalShellArgs({
+        connectionId,
+        requestedShellOverride: args.shellOverride,
+        launchCommand,
+        settings: input.getSettings?.()
+      })
+    }
     if (process.platform === 'win32') {
-      // Preserve the PowerShell implementation choice across both provider paths.
       spawnOptions.terminalWindowsWslDistro = input.expectedWslDistro
       spawnOptions.terminalWindowsPowerShellImplementation = input.getSettings
         ? (input.getSettings()?.terminalWindowsPowerShellImplementation ?? 'auto')
         : undefined
     }
   }
-  return { spawnOptions, env, launchCommand, terminalMcp: mcp.pane }
+  return { spawnOptions, env, launchCommand, terminalMcp }
 }
 
 export type PtySpawnSizeSeed = {

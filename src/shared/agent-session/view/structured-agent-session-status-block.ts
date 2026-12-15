@@ -23,6 +23,7 @@ import { botRequestCardOf } from '../../bots/bot-request-card'
 import { googleSetupCardOf } from '../../google/google-setup-card'
 import { composioSetupCardOf } from '../../composio/composio-setup-card'
 import type { NativeChatTextBlock } from '../../native-chat/native-chat-types'
+import { userBashOf } from '../../native-chat/user-bash/user-bash-journal-item'
 import { SentSessionRequestSchema } from '../../native-chat/transcript/events/sent-session-request'
 import {
   AGENT_SESSION_COMPACTION_SKIPPED_PRESENTATION,
@@ -68,6 +69,7 @@ export function structuredAgentSessionStatusBlock(
       : null
   const googleSetup = googleSetupCardOf(body)
   const composioSetup = composioSetupCardOf(body)
+  const userBash = userBashOf(body)
   const presentation =
     body.presentation ??
     (modelFallback ? AGENT_SESSION_TURN_NOTICE_PRESENTATION : undefined) ??
@@ -100,6 +102,7 @@ export function structuredAgentSessionStatusBlock(
     ...(sentSessionRequest?.success ? { sentSessionRequest: sentSessionRequest.data } : {}),
     ...(googleSetup ? { googleSetup } : {}),
     ...(composioSetup ? { composioSetup } : {}),
+    ...(userBash ? { userBash } : {}),
     ...(body.forkedFrom
       ? {
           forkedFrom: {

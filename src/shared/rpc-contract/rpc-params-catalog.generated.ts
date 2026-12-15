@@ -1129,6 +1129,10 @@ import {
   LiveTextShownParams,
   SubscribeParams
 } from './structured-agent-session/structured-agent-session-subscribe-params'
+import {
+  ExcludeUserBashParams,
+  StartUserBashParams
+} from './structured-agent-session/structured-agent-session-user-bash-params'
 import { CancelUsageLimitContinueParams } from './structured-agent-session/usage-limit-continue-params'
 import { CreateAgentSessionParams, EnsureAgentSessionParams } from './terminal/agent-session-params'
 import { TerminalInferCodexQuestionSkip } from './terminal/terminal-codex-question-params'
@@ -1379,6 +1383,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'agentSession.delete': OptionsParams,
   'agentSession.earlierOperations': EarlierOperationsParams,
   'agentSession.ensure': AttachParams,
+  'agentSession.excludeUserBash': ExcludeUserBashParams,
   'agentSession.find': FindParams,
   'agentSession.handoffStatus': HandoffStatusParams,
   'agentSession.history': HistoryParams,
@@ -1422,6 +1427,7 @@ export const RPC_PARAMS_BY_METHOD = {
   'agentSession.signInEnv': OptionsParams,
   'agentSession.skipAsyncQuestions': SkipAsyncQuestionsParams,
   'agentSession.sleepWorkspace': SleepWorkspaceParams,
+  'agentSession.startUserBash': StartUserBashParams,
   'agentSession.subscribe': SubscribeParams,
   'agentSession.subscribeAvailability': AvailabilityParams,
   'agentSession.subscribeStatus': null,

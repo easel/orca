@@ -226,6 +226,21 @@ export async function executePtySpawn(
       )
       ctx.pendingRegistrationPtyId = ctx.result.id
     }
+    if (
+      ctx.spawnOptions.oneShotCommand !== undefined &&
+      ctx.result.exitedBeforeSpawnReply === true
+    ) {
+      if (ctx.pendingRegistrationPtyId) {
+        ctx.deps.runtime?.cancelPendingPtyRegistration?.(
+          ctx.pendingRegistrationPtyId,
+          ctx.result.incarnationId,
+          ctx.pendingRegistrationClaim
+        )
+        ctx.pendingRegistrationPtyId = null
+      }
+      ctx.spawnTiming?.mark('provider_spawn')
+      return
+    }
     assertSpawnReplyWasLive(ctx.result)
     // Admit registration before mutating sequence/context or publishing durable state.
     if (

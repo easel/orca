@@ -1,3 +1,4 @@
+import { timingSafeEqual } from 'node:crypto'
 import { performance } from 'node:perf_hooks'
 import type { BackgroundTransientFactRelay } from '../transport/stream/daemon-background-transient-facts'
 import type { DaemonClientConnections } from './daemon-client-connections'
@@ -34,13 +35,14 @@ import { sessionExitCauseLogFields } from '../observability/session-exit-log-fie
 type CreateOrAttachRequest = Extract<DaemonRequest, { type: 'createOrAttach' }>
 
 const MAX_SPAWN_ADMISSION_WINDOW_MS = 12_000
+const INTERACTIVE_OUTPUT_WINDOW_MS = 100
+const INTERACTIVE_OUTPUT_MAX_CHARS = 1024
 
 // Leave time for the paced spawn to finish before caller cancellation (15 seconds on remote clients).
 function resolveSpawnAdmissionDeadline(cancelAfterMs: unknown): number {
-  const windowMs =
-    Number.isSafeInteger(cancelAfterMs) && Number(cancelAfterMs) > 0
-      ? Math.min(Number(cancelAfterMs) / 2, MAX_SPAWN_ADMISSION_WINDOW_MS)
-      : MAX_SPAWN_ADMISSION_WINDOW_MS
+  const cap = MAX_SPAWN_ADMISSION_WINDOW_MS
+  const ms = Number(cancelAfterMs)
+  const windowMs = Number.isSafeInteger(cancelAfterMs) && ms > 0 ? Math.min(ms / 2, cap) : cap
   return Date.now() + windowMs
 }
 
@@ -58,11 +60,20 @@ type DaemonTerminalAdmissionOptions = {
   requestEndpointRetirement: () => void
   reevaluateIdleShutdown: () => void
   hostTerminalUsage: () => HostTerminalUsage
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string
+}
+
+function tokensEqualConstantTime(supplied: unknown, expected: string): boolean {
+  if (typeof supplied !== 'string' || supplied.length === 0) {
+    return false
+  }
+  const suppliedBuf = Buffer.from(supplied, 'utf8')
+  const expectedBuf = Buffer.from(expected, 'utf8')
+  return suppliedBuf.length === expectedBuf.length && timingSafeEqual(suppliedBuf, expectedBuf)
 }
 
 export class DaemonTerminalAdmission {
-  private static readonly INTERACTIVE_OUTPUT_WINDOW_MS = 100
-  private static readonly INTERACTIVE_OUTPUT_MAX_CHARS = 1024
   private createOrAttachInFlight = 0
 
   constructor(private readonly options: DaemonTerminalAdmissionOptions) {}
@@ -81,6 +92,23 @@ export class DaemonTerminalAdmission {
     }
     const payload = request.payload
     const attachOnly = payload.attachOnly === true
+    const requestsOneShotIsolation =
+      payload.oneShotCommand !== undefined ||
+      payload.isolateEnvironment !== undefined ||
+      payload.oneShotAuthToken !== undefined
+    const oneShotToken = this.options.oneShotIsolationAuthToken
+    if (
+      requestsOneShotIsolation &&
+      (attachOnly ||
+        !oneShotToken ||
+        !tokensEqualConstantTime(payload.oneShotAuthToken, oneShotToken))
+    ) {
+      throw new Error(
+        !attachOnly && !oneShotToken
+          ? 'one_shot_isolation_unsupported'
+          : 'one_shot_isolation_unauthorized'
+      )
+    }
     if (!attachOnly && this.options.endpoint.hasLostOwnership()) {
       this.options.requestEndpointRetirement()
       throw new Error(DAEMON_ENDPOINT_LOST_MESSAGE)
@@ -123,6 +151,10 @@ export class DaemonTerminalAdmission {
         env: payload.env,
         envToDelete: payload.envToDelete,
         command: payload.command,
+        ...(!attachOnly && typeof payload.oneShotCommand === 'string'
+          ? { oneShotCommand: payload.oneShotCommand }
+          : {}),
+        ...(!attachOnly && payload.isolateEnvironment === true ? { isolateEnvironment: true } : {}),
         ...(typeof payload.startupNotice === 'string'
           ? { startupNotice: payload.startupNotice }
           : {}),
@@ -150,9 +182,7 @@ export class DaemonTerminalAdmission {
         },
         isCanceled: () => spawnPreparation?.canceled === true,
         cancelSignal: spawnPreparation.controller.signal,
-        onSessionResolved: (sessionId) => {
-          routedSessionId = sessionId
-        },
+        onSessionResolved: (id) => (routedSessionId = id),
         streamClient: this.createStreamClient(clientId, () => routedSessionId)
       })
     } finally {
@@ -172,15 +202,17 @@ export class DaemonTerminalAdmission {
       this.options.host.detach(routedSessionId, result.attachToken)
       throw new TerminalAttachCanceledError(routedSessionId)
     }
-    this.options.attachments.attach(routedSessionId, clientId, result.attachToken)
-    this.options.streamDataBatcher.refreshSessionDroppability(routedSessionId)
-    if (this.options.transientFactRelay.isBackgrounded(routedSessionId)) {
-      this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
-        type: 'event',
-        event: 'sessionBackgroundMarker',
-        sessionId: routedSessionId,
-        payload: { background: true }
-      })
+    if (!result.exitedBeforeSpawnReply) {
+      this.options.attachments.attach(routedSessionId, clientId, result.attachToken)
+      this.options.streamDataBatcher.refreshSessionDroppability(routedSessionId)
+      if (this.options.transientFactRelay.isBackgrounded(routedSessionId)) {
+        this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
+          type: 'event',
+          event: 'sessionBackgroundMarker',
+          sessionId: routedSessionId,
+          payload: { background: true }
+        })
+      }
     }
     this.options.log.log(result.isNew ? 'session-created' : 'session-attached', {
       sessionId: routedSessionId,
@@ -205,6 +237,10 @@ export class DaemonTerminalAdmission {
         ? { cwdReadableByDaemon: result.cwdReadableByDaemon }
         : {}),
       ...(result.inputClosed ? { inputClosed: true as const } : {}),
+      ...(result.exitedBeforeSpawnReply ? { exitedBeforeSpawnReply: true as const } : {}),
+      ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+      ...(result.exitCause ? { exitCause: result.exitCause } : {}),
+      ...(result.oneShotOutput !== undefined ? { oneShotOutput: result.oneShotOutput } : {}),
       ...(rustPtyHostLaunch ? { rustPtyHostLaunch } : {}),
       // The gate's count as this spawn left it, so a start can report it with no request of its own.
       ...(result.isNew
@@ -220,54 +256,54 @@ export class DaemonTerminalAdmission {
     clientId: string,
     sessionId: () => string
   ): CreateOrAttachOptions['streamClient'] {
+    const o = this.options
     return {
       onData: (data, rawLength = data.length, transformed = false, seq) => {
-        const routedSessionId = sessionId()
-        this.options.transientFactRelay.onSessionData(routedSessionId, data)
-        const lastInputAt = this.options.attachments.lastInputAt(routedSessionId)
+        const id = sessionId()
+        o.transientFactRelay.onSessionData(id, data)
+        const lastInputAt = o.attachments.lastInputAt(id)
         const isInteractiveOutput =
-          data.length <= DaemonTerminalAdmission.INTERACTIVE_OUTPUT_MAX_CHARS &&
+          data.length <= INTERACTIVE_OUTPUT_MAX_CHARS &&
           lastInputAt !== undefined &&
-          performance.now() - lastInputAt <= DaemonTerminalAdmission.INTERACTIVE_OUTPUT_WINDOW_MS
-        this.options.streamDataBatcher.enqueue(clientId, routedSessionId, data, {
+          performance.now() - lastInputAt <= INTERACTIVE_OUTPUT_WINDOW_MS
+        o.streamDataBatcher.enqueue(clientId, id, data, {
           flushImmediately: isInteractiveOutput,
-          flushMaxChars: DaemonTerminalAdmission.INTERACTIVE_OUTPUT_MAX_CHARS,
+          flushMaxChars: INTERACTIVE_OUTPUT_MAX_CHARS,
           rawLength,
           transformed,
           seq
         })
       },
       onInputClosed: (incarnationId) => {
-        const routedSessionId = sessionId()
-        this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
+        const id = sessionId()
+        o.streamDataBatcher.enqueueControlEvent(clientId, id, {
           type: 'event',
           event: 'inputClosed',
-          sessionId: routedSessionId,
+          sessionId: id,
           payload: { incarnationId }
         })
-        this.options.streamDataBatcher.flush(clientId)
+        o.streamDataBatcher.flush(clientId)
       },
-      onExit: (code, incarnationId, cause) => {
-        const routedSessionId = sessionId()
-        this.options.log.log('session-exited', {
-          sessionId: routedSessionId,
-          code,
-          ...sessionExitCauseLogFields(cause)
-        })
-        this.options.streamDataBatcher.enqueueControlEvent(clientId, routedSessionId, {
+      onExit: (code, incarnationId, cause, oneShotOutput) => {
+        const id = sessionId()
+        o.log.log('session-exited', { sessionId: id, code, ...sessionExitCauseLogFields(cause) })
+        o.streamDataBatcher.enqueueControlEvent(clientId, id, {
           type: 'event',
           event: 'exit',
-          sessionId: routedSessionId,
-          payload: { code, incarnationId, ...(cause ? { cause } : {}) }
+          sessionId: id,
+          payload: {
+            code,
+            incarnationId,
+            ...(cause ? { cause } : {}),
+            ...(oneShotOutput !== undefined ? { oneShotOutput } : {})
+          }
         })
-        this.options.streamDataBatcher.flush(clientId)
-        recordDaemonStreamBacklogEvent('sessionExit', {
-          sessionIdSuffix: routedSessionId.slice(-10)
-        })
-        this.options.transientFactRelay.onSessionExit(routedSessionId)
-        this.options.streamDataBatcher.refreshSessionDroppability(routedSessionId)
-        this.options.attachments.release(routedSessionId)
-        this.options.reevaluateIdleShutdown()
+        o.streamDataBatcher.flush(clientId)
+        recordDaemonStreamBacklogEvent('sessionExit', { sessionIdSuffix: id.slice(-10) })
+        o.transientFactRelay.onSessionExit(id)
+        o.streamDataBatcher.refreshSessionDroppability(id)
+        o.attachments.release(id)
+        o.reevaluateIdleShutdown()
       }
     }
   }

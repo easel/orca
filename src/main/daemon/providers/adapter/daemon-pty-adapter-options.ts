@@ -11,6 +11,8 @@ export type DaemonPtyAdapterOptions = {
   runtimeDir?: string
   packagedAppVersion?: string | null
   respawn?: (reason: DaemonRespawnReason) => Promise<void | (() => void)>
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string | (() => string | undefined)
   /** Test seam; production reads the shared, coalesced `wsl --list --running`. */
   readRunningWslDistros?: ReadRunningWslDistros
   /** Test seam; production reads each distro's boot id through the background-work gate. */

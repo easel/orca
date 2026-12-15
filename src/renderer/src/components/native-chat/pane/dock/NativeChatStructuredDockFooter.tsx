@@ -6,7 +6,6 @@ import type { NativeChatComposerHandle } from '../../composer/native-chat-compos
 import { NativeChatInstallSlot } from '../../host-access/NativeChatInstallSlot'
 import type { NativeChatStructuredViewProps } from '../../native-chat-view-types'
 import { NativeChatDockStandaloneJoinedCardSlot } from './native-chat-dock-joined-card'
-
 type ComposerProps = Parameters<typeof NativeChatComposer>[0]
 
 /** Bottom of a structured chat's dock: standalone joined card (when no joinable surface is shown),

@@ -1,3 +1,4 @@
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import type { TerminalIdentityReadContext } from '../query/terminal-identity-read-context'
 import { recordPtySurface } from '../surface/pty-recorded-surface-topology'
 import { resolveStructuredWorkerAuthority } from '../../orchestration/terminal-authority/structured-sessions/structured-worker-authority'
@@ -147,7 +148,7 @@ export abstract class OrcaRuntimeWithAdoptTerminalOrphansFromInventory extends O
   // Omitted --terminal follows the current worktree's active terminal, like browser active-tab resolution.
   async resolveActiveTerminal(
     worktreeSelector?: string,
-    options: { requireUnambiguous?: boolean } = {}
+    options: { requireUnambiguous?: boolean; includeUserBash?: boolean } = {}
   ): Promise<string> {
     if (this.graphStatus !== 'ready') {
       const targetWorktreeId = worktreeSelector
@@ -174,7 +175,8 @@ export abstract class OrcaRuntimeWithAdoptTerminalOrphansFromInventory extends O
         }
       }
       const listed = await this.listTerminals(worktreeSelector, undefined, {
-        includeVisualLayouts: false
+        includeVisualLayouts: false,
+        includeUserBash: options.includeUserBash
       })
       // Multiple terminals make any identity claim an arbitrary guess.
       if (options.requireUnambiguous && listed.terminals.length > 1) {
@@ -197,12 +199,12 @@ export abstract class OrcaRuntimeWithAdoptTerminalOrphansFromInventory extends O
       if (targetWorktreeId && tab.worktreeId !== targetWorktreeId) {
         continue
       }
-      if (!tab.activeLeafId) {
+      if (!tab.activeLeafId || (!options.includeUserBash && isUserBashTerminalId(tab.tabId))) {
         continue
       }
       const leafKey = this.getLeafKey(tab.tabId, tab.activeLeafId)
       const leaf = this.leaves.get(leafKey)
-      if (leaf) {
+      if (leaf && (options.includeUserBash || !isUserBashTerminalId(leaf.ptyId))) {
         return this.issueHandle(leaf)
       }
     }
@@ -211,6 +213,12 @@ export abstract class OrcaRuntimeWithAdoptTerminalOrphansFromInventory extends O
     // Worker children carry ORCA_TERMINAL_HANDLE; ordinary structured chats instead use ORCA_STRUCTURED_SESSION so the CLI refuses guesses even with one pane.
     const candidates: RuntimeLeafRecord[] = []
     for (const leaf of this.leaves.values()) {
+      if (
+        !options.includeUserBash &&
+        (isUserBashTerminalId(leaf.tabId) || isUserBashTerminalId(leaf.ptyId))
+      ) {
+        continue
+      }
       if (targetWorktreeId && leaf.worktreeId !== targetWorktreeId) {
         continue
       }

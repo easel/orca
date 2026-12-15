@@ -31,6 +31,8 @@ export type WorktreeSleepScope = {
   /** The list's workspace, which its sleep state, events and resume records name: the workspace
    *  itself for the host list, the teammate's own workspace (`person:`) for theirs. */
   listWorkspaceId: string
+  /** Whether this sleep stops the local owner's private user-bash capture runs too. */
+  includeOwnedUserBash?: boolean
 }
 
 /** The workspace a list's sleep is keyed, told and recorded by: the workspace itself for the host
@@ -44,7 +46,8 @@ export function listSleepWorkspaceId(worktreeId: string, list: PtyList = 'host')
 export function resolveSleepScope(
   repos: readonly LaunchHostRepo[],
   worktree: { id: string; repoId: string; hostId?: string | null },
-  list: PtyList = 'host'
+  list: PtyList = 'host',
+  includeOwnedUserBash = false
 ): WorktreeSleepScope {
   const launch = resolveWorktreeLaunchHost(repos, worktree)
   if (launch.kind === 'ambiguous') {
@@ -55,7 +58,8 @@ export function resolveSleepScope(
     key: hostSleepKey(getConnectionExecutionHostId(launch.connectionId), listWorkspaceId),
     fence: { resolvedConnectionId: launch.connectionId },
     list,
-    listWorkspaceId
+    listWorkspaceId,
+    includeOwnedUserBash
   }
 }
 

@@ -14,6 +14,8 @@ export type DaemonServerOptions = {
   appVersion?: string
   spawnerExecPath?: string
   providerSpawn?: boolean
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string
   protocolVersion?: number
   onIdleShutdown?: () => void
   onRpcShutdown?: () => void

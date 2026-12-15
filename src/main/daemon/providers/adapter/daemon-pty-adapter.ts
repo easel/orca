@@ -9,6 +9,10 @@ import {
   supportsDaemonFencedTermination
 } from '../../protocol/daemon-fenced-kill-request'
 import { emitPtyListeners, createPtyExitPayload } from './daemon-pty-listener-emission'
+import {
+  pendingCreateOwnsOneShotExit,
+  recordPendingSpawnExit
+} from './daemon-spawn-result-identity'
 import type { DaemonPtyRouterExitEvent } from '../../protocol/daemon-pty-router-events'
 import { logWslPaneDiagnostic } from '../wsl/daemon-wsl-diagnostic-log'
 import { classifyWslBridgeExit, WSL_DISTRO_LOSS_EXIT_CODE } from '../wsl/daemon-wsl-bridge-exit'
@@ -202,19 +206,7 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
           ...(this.pendingSpawnOperationsBySessionId.get(event.sessionId) ?? []),
           ...this.pendingClaimSpawnOperations
         ])
-        for (const operation of pendingOperations) {
-          if (operation.ignoreNextExit) {
-            operation.ignoreNextExit = false
-            continue
-          }
-          const exits = operation.exitsBySessionId.get(event.sessionId) ?? []
-          exits.push({
-            code: event.payload.code,
-            ...(event.payload.incarnationId ? { incarnationId: event.payload.incarnationId } : {}),
-            ...(event.payload.cause ? { cause: event.payload.cause } : {})
-          })
-          operation.exitsBySessionId.set(event.sessionId, exits)
-        }
+        recordPendingSpawnExit(pendingOperations, event.sessionId, event.payload)
         const wslDistro = this.wslDistrosBySessionId.get(event.sessionId)
         // Retain raced exits for pending spawns; only this adapter's published incarnation may clear state or notify.
         if (
@@ -230,6 +222,14 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
         // Every bridge exit marks a possible stop; one its guest shell reported needs only the settle.
         if (wslDistro) {
           this.wslBridgeBootIdentity.noteExit(wslDistro, event.payload)
+        }
+        // A creating spawn owns an early one-shot completion. Attach-only reattach throws that
+        // result away, so the exit listener stays the owner for an already-returned one-shot.
+        if (
+          event.payload.oneShotOutput !== undefined &&
+          pendingCreateOwnsOneShotExit(this.pendingSpawnOperationsBySessionId.get(event.sessionId))
+        ) {
+          return
         }
         // A terminate never exits 0 (awin: -1 per bridge pane; `exit`/`exit 0` gave 0): a clean exit is
         // the user's own, so it closes at once, without the settle wait or classification.
@@ -257,7 +257,10 @@ export class DaemonPtyAdapter extends DaemonPtyPreservedHostLoss implements IPty
       isHostLoss ? { closeHistory: false } : undefined
     )
     emitPtyListeners(this.exitListeners, (listener) =>
-      listener(createPtyExitPayload(sessionId, isHostLoss ? { ...exit, hostLost: true } : exit))
+      listener({
+        ...createPtyExitPayload(sessionId, isHostLoss ? { ...exit, hostLost: true } : exit),
+        ...(exit.oneShotOutput !== undefined ? { oneShotOutput: exit.oneShotOutput } : {})
+      })
     )
   }
 

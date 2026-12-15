@@ -1,6 +1,6 @@
 import '../memory/host-malloc-tunables-claim'
 import '../ipc/pty/host-env/inherited-orca-identity-claim'
-import { parseArgs } from './launch/daemon-command-arguments'
+import { parseArgs, readOneShotCapabilityFromStdin } from './launch/daemon-command-arguments'
 import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { dirname } from 'node:path'
@@ -67,8 +67,13 @@ async function main(): Promise<void> {
     spawnerExecPath,
     loginSessionWatch,
     freshDaemonScope,
+    oneShotCapabilityStdin,
     logFilePath
   } = parseArgs(process.argv.slice(2))
+  // Read and drop the stdin capability once before any helper or PTY can inherit fd 0.
+  const oneShotIsolationAuthToken = oneShotCapabilityStdin
+    ? await readOneShotCapabilityFromStdin()
+    : undefined
   const startedAtMs = Date.now() - process.uptime() * 1000
   // Keep the extracted AppImage generation alive after its launcher exits.
   void leaseAppImageGenerationForCurrentProcess()
@@ -236,6 +241,7 @@ async function main(): Promise<void> {
       process.ppid === 1 &&
       process.env.ORCA_PROVIDER_HOST === '1' &&
       process.execPath.endsWith('/Orca Agents.app/Contents/MacOS/Orca Agents'),
+    ...(oneShotIsolationAuthToken ? { oneShotIsolationAuthToken } : {}),
     ...(pidPath ? { pidPath } : {}),
     ...(launchNonce ? { launchNonce } : {}),
     ...(pidPath ? { startedAtMs } : {}),

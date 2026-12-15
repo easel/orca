@@ -41,6 +41,8 @@ import {
   NativeChatGalleryMessageContext,
   nativeChatGalleryMessageId
 } from '../../media/images/gallery/native-chat-image-gallery-context'
+import { userBashFromTextBlock } from '../../../../../../shared/native-chat/user-bash/user-bash-journal-item'
+import { NativeChatUserBashRow } from '../../user-bash/NativeChatUserBashRow'
 
 /** Unconfirmed sending status or a failed-delivery notice with an optional dismissal. */
 export type NativeChatDeliveryNotice =
@@ -313,6 +315,16 @@ function MessageRowContent(props: MessageRowProps): React.JSX.Element | null {
           runtimeContext={runtimeContext}
           onRefolded={returnToView}
         />
+      </div>
+    )
+  }
+
+  const userBash = blocks.map(userBashFromTextBlock).find((record) => record !== null)
+  if (userBash) {
+    const cleared = blocks.some((block) => block.type === 'text' && block.userBashCleared === true)
+    return (
+      <div ref={rowRef} data-native-chat-message-id={message.id}>
+        <NativeChatUserBashRow record={userBash} cleared={cleared} />
       </div>
     )
   }

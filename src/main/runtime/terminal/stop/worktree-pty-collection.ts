@@ -8,6 +8,7 @@ import {
   worktreePtyBelongsToHost,
   type WorktreePtyHostFence
 } from '../../workspaces/removal/worktree-pty-host-fence'
+import { skipOwnedUserBashPty } from '../records/pty-audience'
 
 export type WorktreePtyCollectionRecord = Pick<
   RuntimePtyWorktreeRecord,
@@ -22,11 +23,12 @@ export function collectWorktreePtyIds(
   worktreeId: string,
   hostFence: WorktreePtyHostFence,
   list: PtyList | 'every',
-  includeDisconnected = false
+  includeDisconnected = false,
+  includeOwnedUserBash = false
 ): Set<string> {
   const ptyIds = new Set<string>()
   for (const leaf of leaves) {
-    if (!leaf.ptyId) {
+    if (!leaf.ptyId || skipOwnedUserBashPty(leaf.ptyId, includeOwnedUserBash)) {
       continue
     }
     const record = ptysById.get(leaf.ptyId)
@@ -40,6 +42,7 @@ export function collectWorktreePtyIds(
   }
   for (const pty of ptysById.values()) {
     if (
+      !skipOwnedUserBashPty(pty.ptyId, includeOwnedUserBash) &&
       ptyFiledIn(pty.worktreeId, worktreeId, list) &&
       !pty.worktreeInferredFromCwd &&
       (includeDisconnected || pty.connected) &&
@@ -49,6 +52,36 @@ export function collectWorktreePtyIds(
     }
   }
   return ptyIds
+}
+
+/** Private capture PTYs included only when `includeOwnedUserBash` is true. */
+export function collectOwnedUserBashPtyIds(
+  leaves: Iterable<{ worktreeId: string; ptyId: string | null }>,
+  ptysById: ReadonlyMap<string, WorktreePtyCollectionRecord>,
+  worktreeId: string,
+  hostFence: WorktreePtyHostFence,
+  list: PtyList | 'every',
+  includeDisconnected = false
+): Set<string> {
+  const withPrivate = collectWorktreePtyIds(
+    leaves,
+    ptysById,
+    worktreeId,
+    hostFence,
+    list,
+    includeDisconnected,
+    true
+  )
+  const sharedOnly = collectWorktreePtyIds(
+    leaves,
+    ptysById,
+    worktreeId,
+    hostFence,
+    list,
+    includeDisconnected,
+    false
+  )
+  return new Set([...withPrivate].filter((ptyId) => !sharedOnly.has(ptyId)))
 }
 
 /** Drops PTYs whose workspace only a cwd guess named; worktree-scoped stops never act on one (#36716). */

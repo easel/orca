@@ -22,7 +22,7 @@ import {
   shellPathSupportsPtyStartupBarrier
 } from '../shell-readiness/shell-ready'
 import type { InternalCreateOrAttachOptions } from './terminal-host-agent-session-claim'
-import type { CreateOrAttachResult } from './terminal-host-create-contract'
+import type { CreateOrAttachOptions, CreateOrAttachResult } from './terminal-host-create-contract'
 import { resolveDaemonSessionScrollbackRows } from '../sessions/daemon-session-scrollback-window'
 import { TerminalAttachCanceledError } from '../protocol/daemon-errors'
 import {
@@ -39,6 +39,29 @@ import {
   isCwdReadableByThisProcess
 } from './terminal-host-session-process'
 import type { TerminalHostSessionCreateDependencies } from './terminal-host-session-create'
+import { createBoundedOneShotCapture, wrapOneShotSubprocess } from './one-shot-output-capture'
+const oneShotOutputBySession = new WeakMap<Session, () => string>()
+
+export function isOneShotSession(session: Session): boolean {
+  return oneShotOutputBySession.has(session)
+}
+
+export function wrapOneShotStreamClient(
+  session: Session,
+  streamClient: CreateOrAttachOptions['streamClient']
+): CreateOrAttachOptions['streamClient'] {
+  const readOutput = oneShotOutputBySession.get(session)
+  if (!readOutput) {
+    return streamClient
+  }
+  return {
+    ...streamClient,
+    onExit: (code, incarnationId, cause) => {
+      streamClient.onExit(code, incarnationId, cause, readOutput())
+    }
+  }
+}
+
 export async function spawnAndPublishSession(
   opts: InternalCreateOrAttachOptions,
   deps: TerminalHostSessionCreateDependencies,
@@ -70,6 +93,8 @@ export async function spawnAndPublishSession(
       env: opts.env,
       envToDelete: opts.envToDelete,
       command: opts.command,
+      ...(opts.oneShotCommand !== undefined ? { oneShotCommand: opts.oneShotCommand } : {}),
+      ...(opts.isolateEnvironment === true ? { isolateEnvironment: true } : {}),
       startupCommandDelivery: opts.startupCommandDelivery,
       ...(opts.launchAgent ? { launchAgent: opts.launchAgent } : {}),
       shellOverride: opts.shellOverride,
@@ -115,13 +140,16 @@ export async function spawnAndPublishSession(
   let recordRoot = (root: WslGuestRoot): void => {
     heldRoot = root
   }
+  const oneShotCapture = opts.oneShotCommand !== undefined ? createBoundedOneShotCapture() : null
+  const sessionSubprocess: SubprocessHandle =
+    oneShotCapture === null ? subprocess : wrapOneShotSubprocess(subprocess, oneShotCapture)
   const session = new Session({
     sessionId: opts.sessionId,
     cols: size.cols,
     rows: size.rows,
     terminalHandle: opts.env?.ORCA_TERMINAL_HANDLE,
     launchAgent: opts.launchAgent,
-    subprocess,
+    subprocess: sessionSubprocess,
     ownerBackend: resolvePtyOwnerBackend({
       platform: process.platform,
       shellPath: subprocess.shellPath,
@@ -148,6 +176,9 @@ export async function spawnAndPublishSession(
       ? { shellReadyTimeoutMs: opts.shellReadyTimeoutMs }
       : {})
   })
+  if (oneShotCapture !== null) {
+    oneShotOutputBySession.set(session, () => oneShotCapture.frameText())
+  }
   recordRoot = (root) => recordSessionWslGuestRoot(session, root)
   if (heldRoot) {
     recordRoot(heldRoot)
@@ -155,6 +186,29 @@ export async function spawnAndPublishSession(
   physical.useRecovery(recoverUnpublishedTerminalSession(session))
   opts.onPhysicalOwner?.(session.physicalCompletion, terminalSessionExitCode(session))
   if (!session.isAlive) {
+    if (oneShotCapture !== null) {
+      const oneShotOutput = oneShotCapture.frameText()
+      const exitCode = session.exitCode ?? 0
+      const exitCause = session.exitCause
+      const incarnationId = session.incarnationId
+      const shellState = session.shellState
+      const metadata = getDaemonSessionResultMetadata(session)
+      session.dispose()
+      return {
+        isNew: true,
+        snapshot: null,
+        oneShotOutput,
+        pid: subprocess.pid,
+        shellState,
+        incarnationId,
+        ...metadata,
+        exitedBeforeSpawnReply: true as const,
+        exitCode,
+        ...(exitCause ? { exitCause } : {}),
+        ...(cwdReadableByDaemon !== null ? { cwdReadableByDaemon } : {}),
+        attachToken: Symbol('one-shot-exited')
+      }
+    }
     const error = terminalStartError(
       'agent_session_exited_during_start',
       session.exitCause,
@@ -190,7 +244,7 @@ export async function spawnAndPublishSession(
   deps.sessions.set(opts.sessionId, session)
   deps.onSessionCreated(opts.sessionId, opts.agentSessionGeneration, session.isAlive)
   onPublished(opts.sessionId, session.isAlive)
-  const token = session.attachClient(opts.streamClient)
+  const token = session.attachClient(wrapOneShotStreamClient(session, opts.streamClient))
   attachSessionInputViewer(session, opts.streamClient)
   if (opts.startupNotice && opts.command) {
     session.startupIngress.accept(opts.startupNotice)

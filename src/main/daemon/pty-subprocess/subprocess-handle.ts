@@ -45,6 +45,8 @@ export function createDaemonPtySubprocessHandle(args: {
   requestedCwd?: string
   sessionId: string
   startupAgentRecognition: RecognizedAgentProcess | null
+  /** One-shot commands keep the whole startup prefix. Ordinary terminals stay capped. */
+  retainStartupOutput?: boolean
   /** Output buffered before this handle subscribed; replayed ahead of live events. */
   startupEvents?: ConptyStartupEvents
 }): SubprocessHandle {
@@ -55,10 +57,9 @@ export function createDaemonPtySubprocessHandle(args: {
   const nativeProc: DisposableNativePty = proc
   const physical = args.physicalOwner ?? createDaemonPtyPhysicalOwner(proc, args.shellPath)
   physical.observeExit()
-  const events = new PtyPreListenerEvents()
-  let dead = false
+  const events = new PtyPreListenerEvents(args.retainStartupOutput === true)
   // I/O failure is not exit evidence; keep termination and producer flow control available.
-  let ioFailed = false
+  let [dead, ioFailed] = [false, false]
   let disposed = false
   let masterRetired = false
   let masterError: string | null = null

@@ -32,6 +32,7 @@ export function commitRuntimeSpawnHiddenDelivery(ctx: RuntimePtySpawnState): voi
   const { id } = ctx.result
   if (
     ctx.result.isReattach === true ||
+    ctx.result.exitedBeforeSpawnReply === true ||
     ctx.stablePaneOwner ||
     isAdoptedAgentSession(ctx.result.agentSessionEnsure)
   ) {

@@ -3,13 +3,19 @@ import {
   type TerminalExitCause
 } from '../../../shared/terminal/pty/lifecycle/terminal-exit-cause'
 
-const PENDING_PRE_LISTENER_DATA_MAX_CHARS = 512 * 1024
+export const PENDING_PRE_LISTENER_DATA_MAX_CHARS = 512 * 1024
 
 type DataListener = (data: string) => void
 type ExitListener = (code: number, cause?: TerminalExitCause) => void
 
 /** Preserves spawn-time output and exit ordering until Session installs its listeners. */
 export class PtyPreListenerEvents {
+  /**
+   * One-shot commands keep every startup byte. Ordinary terminals drop the oldest
+   * buffered prefix once it passes the cap. Job 3 bounds the one-shot accumulator.
+   */
+  constructor(private readonly retainPendingData = false) {}
+
   private onDataCb: DataListener | null = null
   private onExitCb: ExitListener | null = null
   private pendingData: string[] = []
@@ -24,6 +30,9 @@ export class PtyPreListenerEvents {
     }
     this.pendingData.push(data)
     this.pendingDataChars += data.length
+    if (this.retainPendingData) {
+      return
+    }
     while (this.pendingDataChars > PENDING_PRE_LISTENER_DATA_MAX_CHARS) {
       const removed = this.pendingData.shift()
       if (removed === undefined) {

@@ -11,6 +11,7 @@ import {
 import { TerminalKilledError } from './daemon-pty-lifecycle-errors'
 import { DaemonPtySpawnResult } from './daemon-pty-spawn-result'
 import type { DaemonPtySpawnContext } from './daemon-pty-spawn-request'
+import { buildDaemonEarlyExitSpawnResult } from './daemon-spawn-result-identity'
 import type { ColdRestoreInfo } from '../../history/restoration/terminal-history-cold-restore-info'
 import { mintPtySessionId } from '../../sessions/pty-session-id'
 import { resolveDaemonPtyStartupBarrier } from './daemon-pty-startup-barrier-request'
@@ -47,7 +48,8 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     const operation: PendingDaemonSpawnOperation = {
       exitsBySessionId: new Map(),
       ignoredExitIncarnationIds: new Set<string>(),
-      ignoreNextExit: false
+      ignoreNextExit: false,
+      ...(spawnOpts.attachOnly === true ? { attachOnly: true as const } : {})
     }
     const operations = this.pendingSpawnOperationsBySessionId.get(sessionId) ?? new Set()
     operations.add(operation)
@@ -300,15 +302,7 @@ export abstract class DaemonPtySessionSpawn extends DaemonPtySpawnResult {
     }
     this.clearExitedSessionState(sessionId, matchingExit.code, result.incarnationId)
     // Exit can beat control or recovery work; return its proof without republishing dead session state.
-    const exitedResult: PtySpawnResult = {
-      id: sessionId,
-      exitedBeforeSpawnReply: true,
-      ...(matchingExit.cause ? { exitCause: matchingExit.cause } : {}),
-      ...(result.incarnationId ? { incarnationId: result.incarnationId } : {}),
-      ...(result.agentSessionEnsure ? { agentSessionEnsure: result.agentSessionEnsure } : {}),
-      ...(!result.isNew ? { isReattach: true } : {})
-    }
-    return exitedResult
+    return buildDaemonEarlyExitSpawnResult(sessionId, result, matchingExit)
   }
 
   didExitBeforeSpawnReply(result: PtySpawnResult): boolean {

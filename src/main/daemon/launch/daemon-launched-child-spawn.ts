@@ -37,6 +37,10 @@ import {
 import { daemonLogArgs } from './daemon-launch-paths'
 import { TERMINAL_SPAWN_ADMISSION_ARG } from '../admission/terminal-spawn-admission-mode'
 import { FD_CLOSING_EXEC_ARGS } from './daemon-fd-closing-exec'
+import {
+  ONE_SHOT_CAPABILITY_STDIN_ARG,
+  serializeOneShotCapabilityPayload
+} from './daemon-command-arguments'
 
 // Idle terminal polling churns short-lived strings; uncapped, V8 grows the young generation to 64 MB semispaces (~120 MB resident).
 export const DAEMON_V8_FLAGS = ['--max-semi-space-size=4'] as const
@@ -64,6 +68,8 @@ export type DaemonChildSpawnOptions = {
   rustPtyHostBin?: string
   /** Opt out of the desktop Bun AOT binary (used by fail-open fallback when AOT startup fails). */
   disableDesktopBunAot?: boolean
+  /** In-memory per-launch desktop capability authorizing oneShotCommand/isolateEnvironment. */
+  oneShotIsolationAuthToken?: string
 }
 
 export function buildDaemonScriptArgs(
@@ -101,6 +107,7 @@ export function buildDaemonScriptArgs(
     spawnerExecPath,
     ...(macosLoginSessionWatch ? ['--login-session-watch'] : []),
     ...(options.spawnAdmission === 'enforce' ? [TERMINAL_SPAWN_ADMISSION_ARG, 'enforce'] : []),
+    ...(options.oneShotIsolationAuthToken?.trim() ? [ONE_SHOT_CAPABILITY_STDIN_ARG] : []),
     ...daemonLogArgs()
   ]
 }
@@ -181,6 +188,7 @@ export function spawnDaemonChildProcess(
       ? resolveOrcaInternalChildName(forkEntryPath)
       : null
   const daemonV8Flags = 'bun' in process.versions ? [] : [...DAEMON_V8_FLAGS]
+  const oneShotCapability = options.oneShotIsolationAuthToken?.trim() || undefined
   // Plain Node avoids Electron display initialization interfering with node-pty spawn-helper.
   const daemonEnv: NodeJS.ProcessEnv = {
     ...process.env,
@@ -196,7 +204,7 @@ export function spawnDaemonChildProcess(
       ? { [ORCA_APP_RESOURCES_PATH_ENV]: appResourcesPath }
       : {})
   }
-  deleteEnvKeys(daemonEnv, [ORCA_DESKTOP_BUN_AOT_RUNTIME_ENV])
+  deleteEnvKeys(daemonEnv, [ORCA_DESKTOP_BUN_AOT_RUNTIME_ENV, 'ORCA_DAEMON_ONE_SHOT_CAPABILITY'])
   if (isBunStandaloneRuntime() || desktopAotRuntime !== null) {
     deleteEnvKeys(daemonEnv, internalChild ? ['BUN_OPTIONS', 'BUN_BE_BUN'] : ['BUN_OPTIONS'])
   }
@@ -204,22 +212,26 @@ export function spawnDaemonChildProcess(
   removeChromiumDisabledSessionBus(daemonEnv)
   // Use durable cwd: detached daemons outlive their dev worktrees.
   // Detach from Electron; ignore stdout to allow exit and pipe stderr for startup failures.
+  const stdio: ForkSpec['stdio'] = [oneShotCapability ? 'pipe' : 'ignore', 'ignore', 'pipe', 'ipc']
   const childOptions: Pick<ForkSpec, 'cwd' | 'detached' | 'stdio'> = {
     cwd: userDataPath,
     detached: true,
-    stdio: ['ignore', 'ignore', 'pipe', 'ipc']
+    stdio
   }
   const unwrapped = !useDurableScope && !appImage && !extractedGeneration
   if (unwrapped && !fdClosingExec && !internalChild) {
-    return forkProcess({
-      ...childOptions,
-      modulePath: forkEntryPath,
-      args: scriptArgs,
-      // Keep the byte-identical Orca.exe outside the updater's kill zone.
-      ...(relocatedExecPath ? { execPath: relocatedExecPath } : {}),
-      execArgv: [...process.execArgv, ...daemonV8Flags],
-      env: daemonEnv
-    })
+    return deliverOneShotCapability(
+      forkProcess({
+        ...childOptions,
+        modulePath: forkEntryPath,
+        args: scriptArgs,
+        // Keep the byte-identical Orca.exe outside the updater's kill zone.
+        ...(relocatedExecPath ? { execPath: relocatedExecPath } : {}),
+        execArgv: [...process.execArgv, ...daemonV8Flags],
+        env: daemonEnv
+      }),
+      oneShotCapability
+    )
   }
   const scopeArgs = useDurableScope ? ['--fresh-daemon-scope'] : []
   const direct = extractedGeneration
@@ -254,12 +266,28 @@ export function spawnDaemonChildProcess(
     ? buildDurableDaemonScopeCommand(direct.command, direct.args, launchNonce, direct.env)
     : direct
   // Outermost, so neither systemd-run nor the AppImage runtime's FUSE server holds main's fds.
-  return spawnProcess({
-    ...childOptions,
-    program: fdClosingExec ?? scoped.command,
-    args: fdClosingExec ? [...FD_CLOSING_EXEC_ARGS, scoped.command, ...scoped.args] : scoped.args,
-    env: scoped.env
-  })
+  return deliverOneShotCapability(
+    spawnProcess({
+      ...childOptions,
+      program: fdClosingExec ?? scoped.command,
+      args: fdClosingExec ? [...FD_CLOSING_EXEC_ARGS, scoped.command, ...scoped.args] : scoped.args,
+      env: scoped.env
+    }),
+    oneShotCapability
+  )
+}
+
+function deliverOneShotCapability(
+  child: ChildProcess,
+  capability: string | undefined
+): ChildProcess {
+  if (!capability || !child.stdin) {
+    return child
+  }
+  // Deliver once over stdin so the capability never enters the child's initial env or argv.
+  child.stdin.on('error', () => {})
+  child.stdin.end(serializeOneShotCapabilityPayload(capability))
+  return child
 }
 
 // The AppImage `-e` bootstrap path is left alone: AppRun owns that argv shape.

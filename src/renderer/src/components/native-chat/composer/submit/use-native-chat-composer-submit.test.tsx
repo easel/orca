@@ -118,3 +118,158 @@ it('reports the mention hold reason on Enter, clears it when the hold ends, and 
   rerender({ held: false })
   expect(result.current.composerError?.text).toBe('Unrelated send failure')
 })
+
+it('runs bash on explicit submit before agent delivery, clears the draft, and blocks images', async () => {
+  const draftScopeKey = 'bash-submit'
+  const runUserBash = vi.fn(async () => {})
+  const sendStructured = vi.fn(async () => true)
+  const setDraft = vi.fn()
+  const onSubmitted = vi.fn()
+  const onError = vi.fn()
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: bash submit reads only these transport members.
+  const structuredTransport = {
+    runUserBash,
+    onSubmitted,
+    onError
+  } as unknown as NativeChatStructuredComposerTransport
+  const draft = '! ls -la'
+  const { result } = renderHook(() =>
+    useNativeChatComposerSubmit({
+      structuredTransport,
+      agent: 'codex',
+      draftScopeKey,
+      draft,
+      caret: draft.length,
+      textareaRef: { current: null },
+      imageAttachments: [],
+      disabled: true,
+      sendPty: () => {},
+      sendStructured,
+      setDraft,
+      setCaret: () => {}
+    })
+  )
+  expect(result.current.messageDelivery).toBe(false)
+  expect(runUserBash).not.toHaveBeenCalled()
+
+  act(() => result.current.send())
+  expect(runUserBash).not.toHaveBeenCalled()
+  expect(sendStructured).not.toHaveBeenCalled()
+  expect(setDraft).not.toHaveBeenCalled()
+
+  const { result: enabled } = renderHook(() =>
+    useNativeChatComposerSubmit({
+      structuredTransport,
+      agent: 'codex',
+      draftScopeKey: 'bash-submit-enabled',
+      draft,
+      caret: draft.length,
+      textareaRef: { current: null },
+      imageAttachments: [],
+      disabled: false,
+      sendPty: () => {},
+      sendStructured,
+      setDraft,
+      setCaret: () => {}
+    })
+  )
+  await act(async () => enabled.current.send())
+  expect(runUserBash).toHaveBeenCalledWith('ls -la')
+  expect(sendStructured).not.toHaveBeenCalled()
+  expect(onSubmitted).toHaveBeenCalled()
+  expect(setDraft).toHaveBeenCalledWith('')
+  expect(onError).toHaveBeenCalledWith(null)
+
+  onError.mockClear()
+  const { result: withImages } = renderHook(() =>
+    useNativeChatComposerSubmit({
+      structuredTransport,
+      agent: 'codex',
+      draftScopeKey: 'bash-images',
+      draft,
+      caret: draft.length,
+      textareaRef: { current: null },
+      imageAttachments: [{ id: 'img-1', path: '/tmp/x.png' }],
+      disabled: false,
+      sendPty: () => {},
+      sendStructured,
+      setDraft,
+      setCaret: () => {}
+    })
+  )
+  act(() => withImages.current.send())
+  expect(runUserBash).toHaveBeenCalledTimes(1)
+  expect(onError).toHaveBeenCalledWith('Remove attachments before running a shell command.')
+})
+
+it('keeps the draft when bash start fails', async () => {
+  const draftScopeKey = 'bash-start-failure'
+  const draft = '! npm test'
+  const runUserBash = vi.fn(async () => {
+    throw new Error('start failed')
+  })
+  const sendStructured = vi.fn(async () => true)
+  const setDraft = vi.fn()
+  const onError = vi.fn()
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: bash submit reads only these transport members.
+  const structuredTransport = {
+    runUserBash,
+    onError,
+    onSubmitted: () => {}
+  } as unknown as NativeChatStructuredComposerTransport
+  const { result } = renderHook(() =>
+    useNativeChatComposerSubmit({
+      structuredTransport,
+      agent: 'codex',
+      draftScopeKey,
+      draft,
+      caret: draft.length,
+      textareaRef: { current: null },
+      imageAttachments: [],
+      disabled: false,
+      sendPty: () => {},
+      sendStructured,
+      setDraft,
+      setCaret: () => {}
+    })
+  )
+  await act(async () => result.current.send())
+  expect(runUserBash).toHaveBeenCalledWith('npm test')
+  expect(setDraft).not.toHaveBeenCalledWith('')
+  expect(sendStructured).not.toHaveBeenCalled()
+})
+
+it('leaves toggle bash to explicit Enter and does not auto-run on mount', () => {
+  const draftScopeKey = 'bash-toggle'
+  const runUserBash = vi.fn(async () => {})
+  const sendStructured = vi.fn(async () => true)
+  const setDraft = vi.fn()
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: bash toggle reads runUserBash only.
+  const structuredTransport = {
+    runUserBash,
+    onError: () => {}
+  } as unknown as NativeChatStructuredComposerTransport
+  const { result } = renderHook(() =>
+    useNativeChatComposerSubmit({
+      structuredTransport,
+      agent: 'codex',
+      draftScopeKey,
+      draft: 'pnpm test',
+      caret: 'pnpm test'.length,
+      textareaRef: { current: null },
+      imageAttachments: [],
+      disabled: false,
+      sendPty: () => {},
+      sendStructured,
+      setDraft,
+      setCaret: () => {}
+    })
+  )
+  act(() => result.current.bashMode.toggle())
+  expect(result.current.bashMode.active).toBe(true)
+  expect(runUserBash).not.toHaveBeenCalled()
+
+  act(() => result.current.send())
+  expect(runUserBash).toHaveBeenCalledWith('pnpm test')
+  expect(sendStructured).not.toHaveBeenCalled()
+})

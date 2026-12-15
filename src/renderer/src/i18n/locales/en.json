@@ -25298,6 +25298,28 @@
         "seconds": "{{seconds}}s",
         "minutesSeconds": "{{minutes}}m {{seconds}}s",
         "hoursMinutesSeconds": "{{hours}}h {{minutes}}m {{seconds}}s"
+      },
+      "bash": {
+        "notSupported": "Bash Mode is not supported on this target.",
+        "attachmentsUnsupported": "Remove attachments before running a shell command.",
+        "stop": "Stop (Ctrl-C)",
+        "dismiss": "Dismiss",
+        "placeholder": "Shell command",
+        "exitMode": "Exit Bash Mode",
+        "enterMode": "Bash Mode",
+        "excludeFailed": "Could not update Bash Mode context.",
+        "alreadyRunning": "A shell command is already running.",
+        "startFailed": "Could not start the shell command.",
+        "spillHint": "Full output was saved to a private file on this computer.",
+        "openSpill": "Open output file",
+        "altScreen": "This command used the terminal alternate screen; only the normal buffer is shown.",
+        "exclude": "Exclude",
+        "running": "running",
+        "completed": "completed",
+        "excluded": "Excluded from agent context",
+        "notRead": "This hasn't been sent to the agent yet.",
+        "read": "Sent with your next message.",
+        "cleared": "Arrived before the chat was cleared. It won't go to the agent."
       }
     },
     "tab": {

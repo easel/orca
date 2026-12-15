@@ -1,5 +1,9 @@
 import { normalizeMobileSessionTabSelection } from '../../session-tabs/layout/mobile-session-tab-selection'
-import type { RuntimeMobileSessionTabsResult } from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
+import type {
+  RuntimeMobileSessionTabsResult,
+  RuntimeMobileSessionTabsSnapshot
+} from '../../../../shared/remote-runtime/session-graph/runtime-session-contracts'
 import { dropRetirementProofsForLiveSurfaces } from '../../../../shared/workspace-layout/terminal-surfaces/terminal-retirement-proof-ledger'
 import { orderMobileSessionTabsByGroups } from './mobile-session-tab-merge'
 import { createRuntimeMobileTerminalSurfaceTitles } from './runtime-mobile-terminal-surface-title'
@@ -7,6 +11,22 @@ import type {
   RuntimeMobileSessionProjectionHost,
   RuntimeMobileSessionProjectionInput
 } from './runtime-mobile-session-projection-contract'
+
+export function sharedMobileSessionSnapshot(
+  snapshot: RuntimeMobileSessionTabsSnapshot
+): RuntimeMobileSessionTabsSnapshot {
+  const tabs = snapshot.tabs.filter(
+    (tab) =>
+      tab.type !== 'terminal' ||
+      (!isUserBashTerminalId(tab.parentTabId) &&
+        !isUserBashTerminalId(tab.ptyId) &&
+        !Object.values(tab.parentLayout?.ptyIdsByLeafId ?? {}).some(isUserBashTerminalId))
+  )
+  const retiredTerminalSurfaces = snapshot.retiredTerminalSurfaces?.filter(
+    (surface) => !isUserBashTerminalId(surface.parentTabId) && !isUserBashTerminalId(surface.ptyId)
+  )
+  return { ...snapshot, tabs, retiredTerminalSurfaces }
+}
 
 export function finalizeRuntimeMobileSessionTabsResult(
   { snapshot, tabs }: RuntimeMobileSessionProjectionInput,

@@ -4,6 +4,7 @@ import type { TerminalSnapshot } from './terminal-snapshot'
 import type { DaemonLaunchNote } from './daemon-launch-note-protocol'
 import type { AgentSessionClaimedSpawnResult } from '../../../shared/agent-session/lifecycle/operations/agent-session-host-authority'
 import type { PtyIncarnationId } from '../../../shared/terminal/pty/lifecycle/pty-incarnation'
+import type { TerminalExitCause } from '../../../shared/terminal/pty/lifecycle/terminal-exit-cause'
 import type { HostTerminalUsage } from '../../../shared/terminal/runtime-policy/terminal-limit-policy'
 import type { RustPtyHostLaunchStatus } from '../../pty/rust-pty-host/pty-backend'
 
@@ -31,6 +32,11 @@ export type DaemonCreateOrAttachResult = {
   hostTerminalUsage?: HostTerminalUsage
   /** Latest Rust PTY host launch/fallback outcome observed inside the daemon; older daemons omit this field. */
   rustPtyHostLaunch?: RustPtyHostLaunchStatus
+  /** One-shot command exited before the daemon finished publishing its spawn reply. */
+  exitedBeforeSpawnReply?: true
+  exitCode?: number
+  exitCause?: TerminalExitCause
+  oneShotOutput?: string
 }
 
 export function getDaemonSessionResultMetadata(session: {

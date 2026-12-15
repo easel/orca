@@ -7,6 +7,7 @@ import {
   type PersonWorkspaceRef
 } from '../../../../shared/workspace/identity/person-workspace-key'
 import { structuredAgentSessionIdOfTab } from '../../../../shared/agent-session/view/structured-agent-session-tab'
+import { isUserBashTerminalId } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
 import { parsePaneKey } from '../../../../shared/workspace-layout/stable-pane-id'
 import { parsePtySessionId } from '../../../../shared/terminal/pty/lifecycle/pty-session-id-format'
 import type { TabPerson } from '../../../bots/team-share/teammate-rules'
@@ -45,6 +46,11 @@ export function isOwnerFiled(worktreeId: string | null | undefined): boolean {
   return !isPersonWorkspaceKey(worktreeId)
 }
 
+/** Whether a stop sweep should skip an owner's private capture run for callers who do not own it. */
+export function skipOwnedUserBashPty(ptyId: string, includeOwnedUserBash: boolean): boolean {
+  return !includeOwnedUserBash && isUserBashTerminalId(ptyId)
+}
+
 /** Whether an agent pane belongs to the owner's host lists (sidebar, alerts, badge): a chat pane,
  *  or a terminal filed under an owner workspace. Unplaced panes (no workspace) are excluded. */
 export function isHostListAgentPane(
@@ -66,7 +72,8 @@ export function ptysVisibleTo<T extends { readonly ptyId: string; readonly workt
   return new Map(
     [...ptys].filter(
       ([ptyId, pty]) =>
-        isOwnerPty(ptyId, pty) || (viewer !== 'owner' && teammateOfPty(pty) === viewer)
+        !isUserBashTerminalId(ptyId) &&
+        (isOwnerPty(ptyId, pty) || (viewer !== 'owner' && teammateOfPty(pty) === viewer))
     )
   )
 }

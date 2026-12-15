@@ -24,6 +24,8 @@ import {
   TerminalResolvePane,
   TerminalSetPaneTitle
 } from '../../../../../shared/rpc-contract/terminal/terminal-unary-params'
+import { assertHumanDesktopUserBashTerminalAccess } from '../../../../native-chat/user-bash/user-bash-pty-access'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
 
 export const TERMINAL_QUERY_METHODS = [
   defineMethod({
@@ -31,7 +33,8 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalListParams,
-    handler: async (params, { runtime, callerScope }) => {
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
       // Main places the swept workspace's live terminals itself, so this listing
       // names their panes and the window's sweep only reads it.
       if (params.placeUnshownLiveTerminals && params.worktree) {
@@ -40,6 +43,7 @@ export const TERMINAL_QUERY_METHODS = [
       const includePreview = params.includePreview !== false
       const result = await runtime.listTerminals(params.worktree, params.limit, {
         handles: params.handles,
+        includeUserBash: isHumanDesktopRpcCaller(ctx),
         requireFreshPtyLiveness: params.requireFreshPtyLiveness,
         includeVisualLayouts: params.includeVisualLayouts,
         // A teammate lists their own terminals in their agent's Home, the host's everywhere else.
@@ -49,16 +53,14 @@ export const TERMINAL_QUERY_METHODS = [
       if (includePreview && !params.includeAttention) {
         return result
       }
-      return {
-        ...result,
-        terminals: result.terminals.map(({ preview, ...terminal }) => ({
-          ...terminal,
-          ...(includePreview ? { preview } : {}),
-          ...(params.includeAttention && terminal.ptyId
-            ? { attention: runtime.getTerminalAttention(terminal.ptyId) }
-            : {})
-        }))
-      }
+      const mapped = result.terminals.map(({ preview, ...terminal }) => ({
+        ...terminal,
+        ...(includePreview ? { preview } : {}),
+        ...(params.includeAttention && terminal.ptyId
+          ? { attention: runtime.getTerminalAttention(terminal.ptyId) }
+          : {})
+      }))
+      return { ...result, terminals: mapped }
     }
   }),
   defineMethod({
@@ -66,11 +68,11 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalResolveActive,
-    handler: async (params, { runtime }) => ({
-      handle: await runtime.resolveActiveTerminal(
-        params.worktree,
-        params.requireUnambiguous ? { requireUnambiguous: true } : {}
-      )
+    handler: async (params, ctx) => ({
+      handle: await ctx.runtime.resolveActiveTerminal(params.worktree, {
+        ...(params.requireUnambiguous ? { requireUnambiguous: true } : {}),
+        ...(isHumanDesktopRpcCaller(ctx) ? { includeUserBash: true } : {})
+      })
     })
   }),
   defineMethod({
@@ -123,9 +125,10 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalHandle,
-    handler: async (params, { runtime }) => ({
-      terminal: await runtime.showTerminal(params.terminal)
-    })
+    handler: async (params, ctx) => {
+      assertHumanDesktopUserBashTerminalAccess(ctx, ctx.runtime, params.terminal)
+      return { terminal: await ctx.runtime.showTerminal(params.terminal) }
+    }
   }),
   defineMethod({
     // Read identity only: structured workers have no writable terminal, so never return terminal.show's shape.
@@ -142,13 +145,16 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalRead,
-    handler: async (params, { runtime }) => ({
-      terminal: await runtime.readTerminal(params.terminal, {
-        cursor: params.cursor,
-        limit: params.limit,
-        screen: params.screen
-      })
-    })
+    handler: async (params, ctx) => {
+      assertHumanDesktopUserBashTerminalAccess(ctx, ctx.runtime, params.terminal)
+      return {
+        terminal: await ctx.runtime.readTerminal(params.terminal, {
+          cursor: params.cursor,
+          limit: params.limit,
+          screen: params.screen
+        })
+      }
+    }
   }),
   defineMethod({
     name: 'terminal.inspectProcess',

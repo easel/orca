@@ -90,6 +90,23 @@ export abstract class DaemonPtySpawnResult extends DaemonPtySpawnRequest {
     if (exitedResult) {
       return exitedResult
     }
+    if (result.exitedBeforeSpawnReply === true) {
+      this.clearExitedSessionState(sessionId, result.exitCode ?? 0, result.incarnationId)
+      return {
+        id: sessionId,
+        exitedBeforeSpawnReply: true,
+        ...(result.exitCode !== undefined ? { exitCode: result.exitCode } : {}),
+        ...(result.exitCause ? { exitCause: result.exitCause } : {}),
+        ...(result.incarnationId ? { incarnationId: result.incarnationId } : {}),
+        ...(result.pid !== undefined ? { pid: result.pid } : {}),
+        ...(result.oneShotOutput !== undefined
+          ? { snapshot: result.oneShotOutput }
+          : result.snapshot
+            ? daemonReattachSnapshotFields(result.snapshot, undefined)
+            : {}),
+        ...(result.releaseUsersRecorded ? { releaseUsersRecorded: true as const } : {})
+      }
+    }
     if (result.incarnationId) {
       this.sessionIncarnations.set(sessionId, result.incarnationId)
     }

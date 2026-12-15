@@ -64,6 +64,7 @@ export abstract class OrcaRuntimeWithSubscribeToTerminalResize extends OrcaRunti
       includeVisualLayouts?: boolean
       takes?: (filedIn: string) => boolean
       alternateScreenGridPreviews?: boolean
+      includeUserBash?: boolean
     } = {}
   ): Promise<RuntimeTerminalListResult> {
     return this.terminalList.list(worktreeSelector, limit, opts)

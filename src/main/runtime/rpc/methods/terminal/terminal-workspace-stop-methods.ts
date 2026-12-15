@@ -7,6 +7,7 @@ import {
 } from '../../../workspaces/lifecycle/workspace-lifecycle-commands'
 import { defineMethod, type RpcContext } from '../../core'
 import { defineLayoutWriteMethod } from '../../layout-write-method'
+import { isHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
 import type { RpcCallerScope } from '../../callers/rpc-caller-scope'
 import type { PtyList } from '../../../terminal/records/runtime-terminal-state-records'
 import { callerListIn } from '../../../session-tabs/person/person-workspace-target'
@@ -37,24 +38,30 @@ export const TERMINAL_WORKSPACE_STOP_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalStop,
-    handler: async (params, { runtime, callerScope }) =>
-      runtime.stopTerminalsForWorktree(params.worktree, {
-        list: await callerTerminalList(runtime, params.worktree, callerScope)
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
+      return runtime.stopTerminalsForWorktree(params.worktree, {
+        list: await callerTerminalList(runtime, params.worktree, callerScope),
+        includeOwnedUserBash: isHumanDesktopRpcCaller(ctx)
       })
+    }
   }),
   defineLayoutWriteMethod({
     name: 'terminal.closeAll',
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalCloseAll,
-    handler: async (params, { runtime, callerScope }) => {
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
       const list = await callerTerminalList(runtime, params.worktree, callerScope)
+      const includeOwnedUserBash = isHumanDesktopRpcCaller(ctx)
       return queueTerminalWorkspaceCommand(
         runtime,
         params.worktree,
         {
           kind: 'close',
-          run: () => runtime.closeTerminalsForWorktree(params.worktree, { list }),
+          run: () =>
+            runtime.closeTerminalsForWorktree(params.worktree, { list, includeOwnedUserBash }),
           outcome: closeOutcome,
           lostContact: terminalLostContact,
           observe: observeTerminals(runtime, params.worktree)
@@ -68,14 +75,17 @@ export const TERMINAL_WORKSPACE_STOP_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalSleep,
-    handler: async (params, { runtime, callerScope }) => {
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
       const list = await callerTerminalList(runtime, params.worktree, callerScope)
+      const includeOwnedUserBash = isHumanDesktopRpcCaller(ctx)
       return queueTerminalWorkspaceCommand(
         runtime,
         params.worktree,
         {
           kind: 'sleep',
-          run: () => runtime.sleepTerminalsForWorktree(params.worktree, { list }),
+          run: () =>
+            runtime.sleepTerminalsForWorktree(params.worktree, { list, includeOwnedUserBash }),
           outcome: sleepOutcome,
           lostContact: terminalLostContact,
           observe: observeTerminals(runtime, params.worktree)

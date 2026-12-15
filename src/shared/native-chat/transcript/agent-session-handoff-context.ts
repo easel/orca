@@ -13,6 +13,7 @@ import { agentJournalToolCallLifecycle } from '../../agent-session/journal/agent
 import { withoutNativeChatVisualDirectiveLines } from '../visuals/native-chat-visual-directive'
 import { workerTranscriptBlockFallbacks } from './worker-transcript-text'
 import { isInlineDataUrl } from '../attachments/native-chat-inline-data-url'
+import { userBashFromTextBlock } from '../user-bash/user-bash-journal-item'
 
 const MAX_TOOL_CHARS = 8_000
 const MAX_MESSAGE_CHARS = 8_000
@@ -81,6 +82,10 @@ function prioritizeConversation(messages: readonly NativeChatMessage[]): Convers
     const entries = message.blocks.flatMap((block, blockIndex) => {
       let text = fallbacks.get(blockIndex) ?? ''
       if (block.type === 'text' && !isWordlessProviderFrameBlock(block)) {
+        const userBash = userBashFromTextBlock(block)
+        if (userBash && (userBash.excluded || userBash.readWith === undefined)) {
+          return []
+        }
         text =
           message.role === 'user' ? block.text : withoutNativeChatVisualDirectiveLines(block.text)
       } else if (block.type === 'image-ref') {

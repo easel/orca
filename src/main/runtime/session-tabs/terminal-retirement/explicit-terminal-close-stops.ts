@@ -25,7 +25,8 @@ export abstract class OrcaRuntimeWithStopExplicitlyClosedTabPtys extends OrcaRun
     worktreeId: string,
     list: 'host' | TeammateTabListKey | 'every',
     freshPtyIds?: ReadonlySet<string>,
-    hostFence?: WorktreePtyHostFence
+    hostFence?: WorktreePtyHostFence,
+    includeOwnedUserBash?: boolean
   ): Set<string>
   protected abstract getTerminalHandlesForPtyId(ptyId: string): string[]
   protected abstract getRecordedTerminalSleepHandles(

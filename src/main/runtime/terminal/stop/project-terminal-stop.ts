@@ -16,6 +16,9 @@ import {
   TerminalUpdateAdmission,
   type WorktreeTerminalSpawnLeaseOptions
 } from './terminal-update-admission'
+import { collectOwnedUserBashPtyIds } from './worktree-pty-collection'
+import { withMainBoundLeaves } from '../surface/main-terminal-surfaces'
+import type { WorktreePtyHostFence } from '../../workspaces/removal/worktree-pty-host-fence'
 
 const PROJECT_INVENTORY_REFRESH_BUDGET_MS = 3_000
 // Inside repo.rm's 15 s client timeout after the 10 s terminal budget.
@@ -155,6 +158,29 @@ export abstract class OrcaRuntimeWithStopTerminalsForProject extends OrcaRuntime
     deleteRemovedOwnerBrowserProfile({ kind: 'repo', id: repoId })
   }
 
+  private *projectBoundLeaves(): Iterable<{ worktreeId: string; ptyId: string | null }> {
+    for (const group of this.leavesByPtyId.values()) {
+      for (const leaf of group) {
+        yield leaf
+      }
+    }
+  }
+
+  private async stopSilentOwnedUserBashForProjectWorktree(
+    worktreeId: string,
+    hostFence: WorktreePtyHostFence
+  ): Promise<void> {
+    for (const ptyId of collectOwnedUserBashPtyIds(
+      withMainBoundLeaves(this, this.projectBoundLeaves()),
+      this.ptysById,
+      worktreeId,
+      hostFence,
+      'every'
+    )) {
+      await this.stopUnrecordedUserBashPty(ptyId).catch(() => false)
+    }
+  }
+
   private async stopProjectPtys(
     repo: Pick<Repo, 'id' | 'connectionId' | 'executionHostId'>,
     options: { deadline?: number }
@@ -228,6 +254,11 @@ export abstract class OrcaRuntimeWithStopTerminalsForProject extends OrcaRuntime
       }
       stops.push(...(await Promise.allSettled(added.map(stopWorktree))))
     }
+    await Promise.all(
+      [...projectWorktreeIds].map((id) =>
+        this.stopSilentOwnedUserBashForProjectWorktree(id, fence).catch(() => undefined)
+      )
+    )
     const failure = stops.find((stop) => stop.status === 'rejected')
     if (failure) {
       throw failure.reason

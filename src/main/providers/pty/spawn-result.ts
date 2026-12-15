@@ -23,6 +23,8 @@ export type PtySpawnResult = TerminalLaunchResult & {
   incarnationId?: PtyIncarnationId
   /** The provider observed this exact spawn exit before returning its spawn result. */
   exitedBeforeSpawnReply?: true
+  /** Exit status observed when a one-shot process exited before the spawn reply. */
+  exitCode?: number
   /** Observed cause for this exact early-dead process. */
   exitCause?: TerminalExitCause
   /** Host marker proof: false means inspected/unarmed; absent means legacy and retains the client guess. */

@@ -130,3 +130,41 @@ export function isHeadlessCursorOnEmptyPromptLine(terminal: Terminal): boolean {
   const fullLine = line.translateToString(true).trimEnd()
   return fullLine === upToCursor && upToCursor.endsWith('>') && !upToCursor.endsWith('>>')
 }
+
+function readBufferLines(buffer: Terminal['buffer']['normal']): string[] {
+  const lines: string[] = []
+  for (let row = 0; row < buffer.length; row += 1) {
+    lines.push(buffer.getLine(row)?.translateToString(true) ?? '')
+  }
+  return lines
+}
+
+function trimTrailingBlankLines(lines: string[]): string[] {
+  let end = lines.length
+  while (end > 0 && lines[end - 1]?.trim() === '') {
+    end -= 1
+  }
+  return end === lines.length ? lines : lines.slice(0, end)
+}
+
+function bufferHasText(buffer: Terminal['buffer']['normal']): boolean {
+  for (let row = 0; row < buffer.length; row += 1) {
+    if ((buffer.getLine(row)?.translateToString(true) ?? '').trim() !== '') {
+      return true
+    }
+  }
+  return false
+}
+
+/** ANSI-clean main screen. Alternate-screen frames stay out of captured command output. */
+export function readHeadlessNormalBufferText(terminal: Terminal): {
+  lines: string[]
+  usedAlternateScreen: boolean
+} {
+  const usedAlternateScreen =
+    terminal.buffer.active.type === 'alternate' || bufferHasText(terminal.buffer.alternate)
+  return {
+    lines: trimTrailingBlankLines(readBufferLines(terminal.buffer.normal)),
+    usedAlternateScreen
+  }
+}
