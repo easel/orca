@@ -24,6 +24,11 @@ import {
   TerminalResolvePane,
   TerminalSetPaneTitle
 } from '../../../../../shared/rpc-contract/terminal/terminal-unary-params'
+import {
+  assertHumanDesktopUserBashTerminalAccess,
+  isUserBashCapturePty
+} from '../../../../native-chat/user-bash/user-bash-pty-access'
+import { requireHumanDesktopRpcCaller } from '../structured-sessions/user-bash/user-bash-gate'
 
 export const TERMINAL_QUERY_METHODS = [
   defineMethod({
@@ -31,7 +36,8 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalListParams,
-    handler: async (params, { runtime, callerScope }) => {
+    handler: async (params, ctx) => {
+      const { runtime, callerScope } = ctx
       // Main places the swept workspace's live terminals itself, so this listing
       // names their panes and the window's sweep only reads it.
       if (params.placeUnshownLiveTerminals && params.worktree) {
@@ -46,19 +52,36 @@ export const TERMINAL_QUERY_METHODS = [
         takes: (filedIn) => callerTakesTabList(runtime.bots.list(), filedIn, callerScope),
         alternateScreenGridPreviews: includePreview
       })
-      if (includePreview && !params.includeAttention) {
+      let hideUserBashCapture = false
+      try {
+        requireHumanDesktopRpcCaller(ctx)
+      } catch {
+        hideUserBashCapture = true
+      }
+      const visibleTerminals = hideUserBashCapture
+        ? result.terminals.filter((terminal) => !isUserBashCapturePty(terminal.ptyId))
+        : result.terminals
+      if (includePreview && !params.includeAttention && !hideUserBashCapture) {
         return result
       }
-      return {
-        ...result,
-        terminals: result.terminals.map(({ preview, ...terminal }) => ({
-          ...terminal,
-          ...(includePreview ? { preview } : {}),
-          ...(params.includeAttention && terminal.ptyId
-            ? { attention: runtime.getTerminalAttention(terminal.ptyId) }
-            : {})
-        }))
-      }
+      const mapped = visibleTerminals.map(({ preview, ...terminal }) => ({
+        ...terminal,
+        ...(includePreview ? { preview } : {}),
+        ...(params.includeAttention && terminal.ptyId
+          ? { attention: runtime.getTerminalAttention(terminal.ptyId) }
+          : {})
+      }))
+      return hideUserBashCapture
+        ? {
+            ...result,
+            terminals: mapped,
+            totalCount: mapped.length,
+            truncated: mapped.length < result.totalCount
+          }
+        : {
+            ...result,
+            terminals: mapped
+          }
     }
   }),
   defineMethod({
@@ -142,13 +165,16 @@ export const TERMINAL_QUERY_METHODS = [
     permission: 'workspace',
     share: 'not-shared',
     params: TerminalRead,
-    handler: async (params, { runtime }) => ({
-      terminal: await runtime.readTerminal(params.terminal, {
-        cursor: params.cursor,
-        limit: params.limit,
-        screen: params.screen
-      })
-    })
+    handler: async (params, ctx) => {
+      assertHumanDesktopUserBashTerminalAccess(ctx, ctx.runtime, params.terminal)
+      return {
+        terminal: await ctx.runtime.readTerminal(params.terminal, {
+          cursor: params.cursor,
+          limit: params.limit,
+          screen: params.screen
+        })
+      }
+    }
   }),
   defineMethod({
     name: 'terminal.inspectProcess',

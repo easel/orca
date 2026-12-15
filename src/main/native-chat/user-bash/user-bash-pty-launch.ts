@@ -25,6 +25,7 @@ import {
 import type { PtySubprocessOptions } from '../../daemon/pty-subprocess/pty-subprocess'
 import { removeChromiumDisabledSessionBus } from '../../pty/shell-startup/chromium-session-bus-env'
 import type { TerminalCreateOptions } from '../../runtime/terminal/launch/terminal-create-options'
+import { registerUserBashCapturePty, unregisterUserBashCapturePty } from './user-bash-pty-access'
 
 const HUMAN_BASH_ENV_ALLOWLIST_COMMON = new Set(
   (
@@ -281,6 +282,7 @@ export async function launchUserBashPty(
   })
   const created = await runtime.createTerminal(`id:${args.workspaceId}`, {
     surfaceOwner: false,
+    deferMobileSessionPublish: true,
     cwd,
     env: launch.env,
     envToDelete: [...HUMAN_BASH_ENV_KEYS_TO_DELETE],
@@ -292,6 +294,10 @@ export async function launchUserBashPty(
   })
   if (!created.ptyId) {
     throw new Error('User bash launch did not return a ptyId')
+  }
+  registerUserBashCapturePty(created.ptyId)
+  if (created.exitedBeforeSpawnReply === true) {
+    unregisterUserBashCapturePty(created.ptyId)
   }
   const base = { ptyId: created.ptyId, handle: created.handle, cwd, shell: launch.shell }
   if (created.exitedBeforeSpawnReply === true) {

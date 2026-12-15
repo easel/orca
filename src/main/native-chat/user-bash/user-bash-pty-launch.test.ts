@@ -535,6 +535,7 @@ describe('launchUserBashPty', () => {
         'id:ws-1',
         expect.objectContaining({
           surfaceOwner: false,
+          deferMobileSessionPublish: true,
           cwd: '/tmp/task-root',
           oneShotCommand: 'npm test',
           isolateEnvironment: true,
