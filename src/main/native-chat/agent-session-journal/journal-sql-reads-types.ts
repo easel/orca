@@ -58,6 +58,8 @@ export type JournalSqlReads = AgentSessionJournalReads & {
   botAsks(limit: number): Promise<JournalBotAsk[]>
   /** Automation-result notes since the last clear, with the sends that read them. */
   automationResultNotes(): Promise<AgentJournalSnapshot>
+  /** User-bash runs since the last clear, with the sends that read them. */
+  userBashItems(): Promise<AgentJournalSnapshot>
   /** The rows and sends that place these anchors' turns, never the whole conversation. */
   operationWindow(
     anchors: JournalOperationWindowAnchors,

@@ -110,6 +110,7 @@ function read(
     case 'automation-run':
     case 'bot-memory-sources':
     case 'automation-result-notes':
+    case 'user-bash-items':
     case 'operation-window':
     case 'turn-attribution':
     case 'prompt-item':
