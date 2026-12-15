@@ -134,6 +134,11 @@ export async function launchUserBashPty(
   })
   // Pane admission and daemon spawn can publish identity before the desktop reveal returns.
   const id = USER_BASH_TERMINAL_ID_PREFIX + randomUUID()
+  const stopCapture = async (ptyId: string): Promise<void> => {
+    if ((await runtime.stopUnrecordedUserBashPty?.(ptyId).catch(() => false)) !== true) {
+      throw new Error('User bash launch could not stop the capture pty')
+    }
+  }
   const created = await runtime
     .createTerminal(`id:${args.workspaceId}`, {
       surfaceOwner: false,
@@ -152,10 +157,11 @@ export async function launchUserBashPty(
         : {})
     })
     .catch(async (error: unknown) => {
-      await runtime.stopUnrecordedUserBashPty?.(id).catch(() => false)
+      await stopCapture(id).catch(() => false)
       throw error
     })
   if (!created.ptyId) {
+    await stopCapture(id).catch(() => false)
     throw new Error('User bash launch did not return a ptyId')
   }
   const base = { ptyId: created.ptyId, handle: created.handle, cwd, shell: launch.shell }

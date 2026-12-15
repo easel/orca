@@ -578,6 +578,33 @@ describe('launchUserBashPty', () => {
   )
 
   it.skipIf(process.platform === 'win32')(
+    'stops the capture pty when createTerminal resolves without a ptyId',
+    async () => {
+      vi.stubEnv('SHELL', '/bin/sh')
+      const stopped: string[] = []
+      const runtime: UserBashPtyLaunchRuntime = {
+        resolveTerminalWorkspaceLaunchScope: vi.fn().mockResolvedValue({
+          id: 'ws-1',
+          path: '/tmp/plain',
+          connectionId: null
+        }),
+        createTerminal: vi.fn().mockResolvedValue({ handle: 'handle-orphan' }),
+        stopUnrecordedUserBashPty: async (ptyId) => {
+          stopped.push(ptyId)
+          return true
+        }
+      }
+
+      await expect(
+        launchUserBashPty(runtime, { workspaceId: 'ws-1', command: 'echo hi' })
+      ).rejects.toThrow('did not return a ptyId')
+
+      expect(stopped).toHaveLength(1)
+      expect(stopped[0]).toMatch(/^orca-user-bash-/)
+    }
+  )
+
+  it.skipIf(process.platform === 'win32')(
     'returns completed status, exit code, and snapshot when an early-exited one-shot finishes before reply',
     async () => {
       vi.stubEnv('SHELL', '/bin/sh')
