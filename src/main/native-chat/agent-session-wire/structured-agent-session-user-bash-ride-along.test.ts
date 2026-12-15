@@ -161,7 +161,7 @@ it('re-carries a run when the prior carrying send was refused before write', asy
   expect(carried).toEqual([{ ...RUN_A, readWith: 'm-refused' }])
 })
 
-it('marks carried runs read before the provider sees them', async () => {
+it('marks carried runs read when dispatch is admitted', async () => {
   const store = journal([render(RUN_A, 1), render(RUN_B, 2)])
   const carried = [RUN_A, RUN_B]
   await markUserBashItemsRead(store, carried, 'm1', 5)
@@ -173,6 +173,29 @@ it('marks carried runs read before the provider sees them', async () => {
   expect(store.rows[1]?.body).toMatchObject({
     userBash: { ...RUN_B, readWith: 'm1' }
   })
+})
+
+it('re-carries bash runs after restart when claim happened but dispatch never admitted', async () => {
+  const store = journal([render(RUN_A, 1)])
+  const body = words('ship it')
+  const stalled = submission('m-stalled', 'unknown')
+  const ride = structuredAgentSessionRideAlong(
+    { sessionId: 's1', journal: store as unknown as AgentSessionHandoverContext['journal'] },
+    stalled,
+    body
+  )
+  await ride.claim(1, AGENT_JOURNAL_THREAD_SCOPE)
+  expect(text(ride.outgoing(body).blocks)).toContain('ls -la')
+  expect(store.rows).toEqual([])
+
+  expect(
+    await carriedUserBashItems(
+      store,
+      AGENT_JOURNAL_THREAD_SCOPE,
+      submission('m-retry'),
+      words('try again')
+    )
+  ).toEqual([RUN_A])
 })
 
 it('injects unread bash runs ahead of the next words-only turn through the ride-along', async () => {
@@ -189,6 +212,7 @@ it('injects unread bash runs ahead of the next words-only turn through the ride-
 
   expect(text(outgoing.blocks)).toContain('ls -la')
   expect(text(outgoing.blocks)).toMatch(/ship it$/)
+  expect(store.rows).toEqual([])
   await ride.taken(1)
   expect(store.rows[0]?.clientMessageId).toBe(userBashClientMessageId(RUN_A.runId))
 })

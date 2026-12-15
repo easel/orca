@@ -122,7 +122,6 @@ export function structuredAgentSessionRideAlong(
       results = await carriedAutomationResults(ctx.journal, scope, submission, body)
       await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
       userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
-      await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
     },
     prepareCatchUp: async (signal) => {
       if (!replacementTarget || signal?.aborted) {
@@ -181,6 +180,7 @@ export function structuredAgentSessionRideAlong(
           ctx.catchUpFailures
         )
       }
+      await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
       const writeReceipt = ctx.recordRanOptions?.instructions
       if (!plan) {
         return

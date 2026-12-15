@@ -49,7 +49,7 @@ export async function carriedUserBashItems(
   })
 }
 
-/** Revise each run as read with this send before the provider sees it: at most once to the agent. */
+/** Revise each run as read with this send once dispatch is admitted: at most once to the agent. */
 export async function markUserBashItemsRead(
   journal: UserBashRideAlongJournal,
   records: readonly UserBashJournalRecord[],
