@@ -1,0 +1,231 @@
+import { expect, it } from 'vitest'
+import {
+  AGENT_JOURNAL_THREAD_SCOPE,
+  type AgentJournalItemBody,
+  type AgentJournalMessageItem,
+  type AgentJournalRenderItem,
+  type AgentJournalSubmission
+} from '../../../shared/agent-session/journal/agent-session-journal-types'
+import type { AgentJournalItemIdentity } from '../../../shared/agent-session/journal/agent-session-journal-identity'
+import { agentSessionFailureFact } from '../../../shared/agent-session/failures/agent-session-failure'
+import type { NativeChatMessage } from '../../../shared/native-chat/native-chat-types'
+import { buildAgentSessionHandoffContext } from '../../../shared/native-chat/transcript/agent-session-handoff-context'
+import {
+  userBashBody,
+  userBashClientMessageId,
+  type UserBashJournalRecord
+} from '../../../shared/native-chat/user-bash/user-bash-journal-item'
+import type { AgentSessionHandoverContext } from './host/structured-agent-session-host-types'
+import { structuredAgentSessionRideAlong } from './structured-agent-session-ride-along'
+import {
+  carriedUserBashItems,
+  markUserBashItemsRead,
+  userBashRideAlong
+} from './structured-agent-session-user-bash-ride-along'
+
+const RUN_A: UserBashJournalRecord = {
+  runId: 'run-a',
+  ptyId: 'pty-a',
+  command: 'ls -la',
+  cwd: '/tmp',
+  state: 'completed',
+  exitCode: 0,
+  startedAt: 1,
+  completedAt: 2,
+  output: { head: 'a.txt', byteLength: 5, digest: 'd', truncated: false }
+}
+
+const RUN_B: UserBashJournalRecord = {
+  ...RUN_A,
+  runId: 'run-b',
+  ptyId: 'pty-b',
+  command: 'pwd',
+  startedAt: 3,
+  output: { head: '/tmp', byteLength: 4, digest: 'e', truncated: false }
+}
+
+const words = (text: string): AgentJournalMessageItem => ({
+  kind: 'message',
+  role: 'user',
+  blocks: [{ type: 'text', text }]
+})
+
+function render(run: UserBashJournalRecord, sequence: number): AgentJournalRenderItem {
+  return {
+    itemId: `item:${run.runId}`,
+    revision: 1,
+    sequence,
+    observedAt: sequence,
+    body: userBashBody(run)
+  }
+}
+
+function journal(
+  items: readonly AgentJournalRenderItem[],
+  submissions: AgentJournalSubmission[] = []
+) {
+  const rows: { clientMessageId: string; body: AgentJournalItemBody }[] = []
+  const snapshot = {
+    sessionId: 's1',
+    cursor: { sequence: items.at(-1)?.sequence ?? 0, epoch: 'e1' },
+    items,
+    submissions
+  }
+  const store = {
+    rows,
+    reads: {
+      automationResultNotes: async () => snapshot,
+      userBashItems: async () => snapshot
+    },
+    appendItem: async (identity: AgentJournalItemIdentity, body: AgentJournalItemBody) => {
+      if ('clientMessageId' in identity) {
+        rows.push({ clientMessageId: identity.clientMessageId, body })
+      }
+    }
+  }
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- SAFETY: the ride-along reads only these members.
+  return store as unknown as AgentSessionHandoverContext['journal'] & { rows: typeof rows }
+}
+
+const submission = (
+  clientMessageId: string,
+  dispatchState: AgentJournalSubmission['dispatchState'] = 'pending'
+): AgentJournalSubmission => ({
+  clientMessageId,
+  fence: 1,
+  payloadFingerprint: `fp-${clientMessageId}`,
+  dispatchState,
+  providerItemId: null,
+  reason: null,
+  source: { kind: 'user' },
+  submittedAt: 1,
+  resolvedAt: null
+})
+
+const text = (blocks: AgentJournalMessageItem['blocks']): string =>
+  blocks.map((block) => (block.type === 'text' ? block.text : '')).join('\n')
+
+it('carries unread non-excluded runs once on a words-only human turn', async () => {
+  const store = journal([render(RUN_A, 1)])
+  const body = words('next')
+  const send = submission('m1')
+  const carried = await carriedUserBashItems(store, AGENT_JOURNAL_THREAD_SCOPE, send, body)
+
+  expect(carried).toEqual([RUN_A])
+  expect(userBashRideAlong(carried)).toEqual([expect.stringContaining('ls -la')])
+})
+
+it('skips excluded, already-read, and non-carrying sends', async () => {
+  const excluded = journal([render({ ...RUN_A, excluded: true }, 1)])
+  expect(
+    await carriedUserBashItems(
+      excluded,
+      AGENT_JOURNAL_THREAD_SCOPE,
+      submission('m1'),
+      words('next')
+    )
+  ).toEqual([])
+
+  const read = journal([render({ ...RUN_A, readWith: 'old' }, 1)], [submission('old', 'accepted')])
+  expect(
+    await carriedUserBashItems(read, AGENT_JOURNAL_THREAD_SCOPE, submission('m2'), words('next'))
+  ).toEqual([])
+
+  const mail: AgentJournalMessageItem = {
+    ...words('report'),
+    from: { kind: 'agent', senders: [], orchestration: null }
+  }
+  expect(
+    await carriedUserBashItems(
+      journal([render(RUN_A, 1)]),
+      AGENT_JOURNAL_THREAD_SCOPE,
+      submission('m3'),
+      mail
+    )
+  ).toEqual([])
+})
+
+it('re-carries a run when the prior carrying send was refused before write', async () => {
+  const refused: AgentJournalSubmission = {
+    ...submission('m-refused', 'rejected'),
+    rejection: agentSessionFailureFact('notDelivered', { neverReachedAgent: true })
+  }
+  const store = journal([render({ ...RUN_A, readWith: 'm-refused' }, 1)], [refused])
+  const carried = await carriedUserBashItems(
+    store,
+    AGENT_JOURNAL_THREAD_SCOPE,
+    submission('m-retry'),
+    words('try again')
+  )
+
+  expect(carried).toEqual([{ ...RUN_A, readWith: 'm-refused' }])
+})
+
+it('marks carried runs read before the provider sees them', async () => {
+  const store = journal([render(RUN_A, 1), render(RUN_B, 2)])
+  const carried = [RUN_A, RUN_B]
+  await markUserBashItemsRead(store, carried, 'm1', 5)
+
+  expect(store.rows).toHaveLength(2)
+  expect(store.rows[0]?.body).toMatchObject({
+    userBash: { ...RUN_A, readWith: 'm1' }
+  })
+  expect(store.rows[1]?.body).toMatchObject({
+    userBash: { ...RUN_B, readWith: 'm1' }
+  })
+})
+
+it('injects unread bash runs ahead of the next words-only turn through the ride-along', async () => {
+  const store = journal([render(RUN_A, 1)])
+  const body = words('ship it')
+  const send = submission('m1')
+  const ride = structuredAgentSessionRideAlong(
+    { sessionId: 's1', journal: store as unknown as AgentSessionHandoverContext['journal'] },
+    send,
+    body
+  )
+  await ride.claim(1, AGENT_JOURNAL_THREAD_SCOPE)
+  const outgoing = ride.outgoing(body)
+
+  expect(text(outgoing.blocks)).toContain('ls -la')
+  expect(text(outgoing.blocks)).toMatch(/ship it$/)
+  await ride.taken(1)
+  expect(store.rows[0]?.clientMessageId).toBe(userBashClientMessageId(RUN_A.runId))
+})
+
+it('leaves excluded and unread bash rows out of provider handoff excerpts', () => {
+  const readBlock = (run: UserBashJournalRecord) => ({
+    type: 'text' as const,
+    text: `$ ${run.command}`,
+    presentation: 'user-bash',
+    userBash: run
+  })
+  const messages: NativeChatMessage[] = [
+    {
+      id: 'u-read',
+      role: 'user',
+      timestamp: 1,
+      source: 'transcript',
+      blocks: [readBlock({ ...RUN_A, readWith: 'm1' })]
+    },
+    {
+      id: 'u-unread',
+      role: 'user',
+      timestamp: 2,
+      source: 'transcript',
+      blocks: [readBlock(RUN_B)]
+    },
+    {
+      id: 'u-excluded',
+      role: 'user',
+      timestamp: 3,
+      source: 'transcript',
+      blocks: [readBlock({ ...RUN_A, runId: 'run-x', excluded: true, readWith: 'm1' })]
+    }
+  ]
+
+  const excerpt = buildAgentSessionHandoffContext(messages)
+  expect(excerpt).toContain('ls -la')
+  expect(excerpt).not.toContain('pwd')
+  expect(excerpt).not.toContain('run-x')
+})

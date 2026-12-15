@@ -24,6 +24,12 @@ import {
   withRideAlong
 } from './structured-agent-session-automation-results'
 import {
+  carriedUserBashItems,
+  markUserBashItemsRead,
+  userBashRideAlong
+} from './structured-agent-session-user-bash-ride-along'
+import type { UserBashJournalRecord } from '../../../shared/native-chat/user-bash/user-bash-journal-item'
+import {
   markReplacementCaughtUp,
   readReplacementCatchUp,
   owedHistoryCatchUp
@@ -72,6 +78,7 @@ export function structuredAgentSessionRideAlong(
   let carried = false
   let plan: Awaited<ReturnType<typeof readPlan>> = null
   let results: AutomationResultNote[] = []
+  let userBash: UserBashJournalRecord[] = []
   let mentions: string | null = null
   /** The provider context the plan was read against; its receipt lands only in that one. */
   let context: string | null = null
@@ -114,6 +121,8 @@ export function structuredAgentSessionRideAlong(
       mentions = named ?? null
       results = await carriedAutomationResults(ctx.journal, scope, submission, body)
       await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
+      userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
+      await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
     },
     prepareCatchUp: async (signal) => {
       if (!replacementTarget || signal?.aborted) {
@@ -154,7 +163,11 @@ export function structuredAgentSessionRideAlong(
         }
       }
       return prepend(
-        withRideAlong(sent, [...(text ? [text] : []), ...automationResultsRideAlong(results)]),
+        withRideAlong(sent, [
+          ...(text ? [text] : []),
+          ...automationResultsRideAlong(results),
+          ...userBashRideAlong(userBash)
+        ]),
         ahead
       )
     },

@@ -80,7 +80,10 @@ function chat() {
     appendItem: async (identity: { clientMessageId: string }, body: AgentJournalItemBody) => {
       rows.push({ clientMessageId: identity.clientMessageId, body })
     },
-    reads: { automationResultNotes: async () => ({ items: [], submissions: [] }) }
+    reads: {
+      automationResultNotes: async () => ({ items: [], submissions: [] }),
+      userBashItems: async () => ({ items: [], submissions: [] })
+    }
   } as unknown as AgentSessionHandoverContext['journal']
   return {
     rows,
