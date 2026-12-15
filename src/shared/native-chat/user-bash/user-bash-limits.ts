@@ -9,6 +9,9 @@ import {
 /** Injected user-bash context, and a one-shot daemon frame, stay within this many UTF-8 bytes. */
 export const USER_BASH_CONTEXT_MAX_BYTES = 16_384
 
+/** Backoff budget for completing a running user-bash row after exit; then the journal stays running. */
+export const USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS = 2_000
+
 export function userBashTruncationMarker(byteLength: number): string {
   return `\n… user bash output truncated, ${byteLength} bytes in total …\n`
 }

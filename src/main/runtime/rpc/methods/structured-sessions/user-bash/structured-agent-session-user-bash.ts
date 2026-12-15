@@ -3,7 +3,10 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '../../../../../../shared/agent-session/journal/agent-session-journal-types'
 import { agentSessionRefusalError } from '../../../../../../shared/agent-session/failures/agent-session-wire-refusals'
 import { isNativeLocalLocation } from '../../../../../../shared/execution-host/execution-host'
-import { capUserBashOutput } from '../../../../../../shared/native-chat/user-bash/user-bash-limits'
+import {
+  capUserBashOutput,
+  USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS
+} from '../../../../../../shared/native-chat/user-bash/user-bash-limits'
 import {
   userBashBody,
   userBashClientMessageId,
@@ -117,6 +120,7 @@ async function completeUserBashRun(
 
   const completedAt = Date.now()
   let retryMs = 100
+  let spentRetryMs = 0
   for (;;) {
     try {
       await host.serialize(sessionId, async () => {
@@ -138,6 +142,11 @@ async function completeUserBashRun(
         console.warn('[user-bash] retrying the exit record', { sessionId, runId, error })
       }
       if (!host.deps.store.getConversation(sessionId)) {
+        return
+      }
+      spentRetryMs += retryMs
+      if (spentRetryMs > USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS) {
+        console.warn('[user-bash] exit record retry budget exhausted', { sessionId, runId })
         return
       }
       await delay(retryMs, undefined, { ref: false })

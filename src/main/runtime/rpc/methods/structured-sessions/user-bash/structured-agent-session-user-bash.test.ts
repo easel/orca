@@ -10,6 +10,7 @@ import {
   userBashClientMessageId,
   type UserBashJournalRecord
 } from '../../../../../../shared/native-chat/user-bash/user-bash-journal-item'
+import { USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS } from '../../../../../../shared/native-chat/user-bash/user-bash-limits'
 import { desktopRuntimeDispatchOptions } from '../../../../../ipc/runtime-client/desktop-renderer-runtime-capabilities'
 import { DESKTOP_RPC_CALLER } from '../../../callers/rpc-caller-identity'
 import { RpcDispatcher } from '../../../dispatcher'
@@ -318,6 +319,47 @@ describe('structured-agent-session user bash RPC', () => {
         excluded: true
       })
     )
+  })
+
+  it('leaves a running row when exit writes keep failing past the retry budget', async () => {
+    vi.useFakeTimers()
+    let completedAttempts = 0
+    const rows = warmHost({}, (body) => {
+      if (body.userBash.state === 'completed') {
+        completedAttempts += 1
+        throw new Error('journal permanently unavailable')
+      }
+    })
+    const exited = Promise.withResolvers<() => void>()
+    const runtime = {
+      subscribeToPtyExit: (_ptyId: string, listener: () => void) => {
+        exited.resolve(listener)
+        return () => {}
+      },
+      waitForTerminal: async () => ({ exitCode: 9 })
+    }
+    await call(
+      'agentSession.startUserBash',
+      { sessionId: SESSION, command: 'pwd' },
+      desktopClient,
+      runtime,
+      methods
+    )
+    const notifyExit = await exited.promise
+    notifyExit()
+    while (completedAttempts === 0) {
+      await vi.runOnlyPendingTimersAsync()
+    }
+    const maxTicks = Math.ceil(USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS / 50) + 8
+    for (let tick = 0; tick < maxTicks; tick += 1) {
+      await vi.runOnlyPendingTimersAsync()
+    }
+    const runId = [...rows.values()][0]?.userBash.runId
+    expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({
+      state: 'running'
+    })
+    expect(completedAttempts).toBeGreaterThan(0)
+    vi.useRealTimers()
   })
 
   it('finishes the durable row after a failed exit update', async () => {
