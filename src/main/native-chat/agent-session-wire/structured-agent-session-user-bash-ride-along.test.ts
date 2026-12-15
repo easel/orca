@@ -17,6 +17,9 @@ import {
 } from '../../../shared/native-chat/user-bash/user-bash-journal-item'
 import type { AgentSessionHandoverContext } from './host/structured-agent-session-host-types'
 import { structuredAgentSessionRideAlong } from './structured-agent-session-ride-along'
+import { HOST_TEST_SESSION } from './host/testing/structured-agent-session-host-test-data.test-fixture'
+import { createQueuedMessageTestRig } from './host/testing/structured-agent-session-queued-message-rig.test-fixture'
+import { eventually } from './host/testing/structured-agent-session-queued-message-rig-provider.test-fixture'
 import {
   carriedUserBashItems,
   markUserBashItemsRead,
@@ -161,7 +164,17 @@ it('re-carries a run when the prior carrying send was refused before write', asy
   expect(carried).toEqual([{ ...RUN_A, readWith: 'm-refused' }])
 })
 
-it('marks carried runs read when dispatch is admitted', async () => {
+it('merges readWith onto the latest row instead of overwriting newer state', async () => {
+  const store = journal([
+    render({ ...RUN_A, state: 'completed', exitCode: 0, completedAt: 2, excluded: true }, 1)
+  ])
+  await markUserBashItemsRead(store, [RUN_A], 'm1', 5)
+  expect(store.rows[0]?.body).toMatchObject({
+    userBash: { ...RUN_A, state: 'completed', excluded: true, readWith: 'm1' }
+  })
+})
+
+it('persists the carrier before dispatch', async () => {
   const store = journal([render(RUN_A, 1), render(RUN_B, 2)])
   const carried = [RUN_A, RUN_B]
   await markUserBashItemsRead(store, carried, 'm1', 5)
@@ -185,7 +198,6 @@ it('re-carries bash runs after restart when claim happened but dispatch never ad
     body
   )
   await ride.claim(1, AGENT_JOURNAL_THREAD_SCOPE)
-  expect(text(ride.outgoing(body).blocks)).toContain('ls -la')
   expect(store.rows).toEqual([])
 
   expect(
@@ -208,13 +220,55 @@ it('injects unread bash runs ahead of the next words-only turn through the ride-
     body
   )
   await ride.claim(1, AGENT_JOURNAL_THREAD_SCOPE)
+  expect(store.rows).toEqual([])
+  await ride.reserveUserBash(
+    1,
+    AGENT_JOURNAL_THREAD_SCOPE,
+    (write) => write(),
+    () => true
+  )
   const outgoing = ride.outgoing(body)
 
   expect(text(outgoing.blocks)).toContain('ls -la')
   expect(text(outgoing.blocks)).toMatch(/ship it$/)
-  expect(store.rows).toEqual([])
-  await ride.taken(1)
   expect(store.rows[0]?.clientMessageId).toBe(userBashClientMessageId(RUN_A.runId))
+})
+
+it('keeps a completed run reserved across restart when the provider response is lost', async () => {
+  const rig = await createQueuedMessageTestRig()
+  try {
+    await rig
+      .journal()
+      .appendItem(
+        { provider: 'orca', clientMessageId: userBashClientMessageId(RUN_A.runId) },
+        userBashBody(RUN_A),
+        { fence: 1, turnScope: AGENT_JOURNAL_THREAD_SCOPE }
+      )
+    rig.dispatch.mockRejectedValueOnce(new Error('provider response lost'))
+    const carrier = await rig.workingSend()
+    await eventually(async () => {
+      expect(await rig.submission(carrier)).toMatchObject({ dispatchState: 'unknown' })
+    })
+    const dispatched = rig.dispatch.mock.calls.find(([input]) => input.clientMessageId === carrier)
+    expect(dispatched && text(dispatched[0].body.blocks)).toContain('ls -la')
+
+    await rig.crashRestartHostFromDisk()
+    const { journal } = await rig.host.conversation(HOST_TEST_SESSION)
+    expect(await journal.reads.userBashItems()).toMatchObject({
+      items: [{ body: { userBash: { runId: 'run-a', readWith: carrier } } }],
+      submissions: [{ clientMessageId: carrier, dispatchState: 'unknown' }]
+    })
+    expect(
+      await carriedUserBashItems(
+        journal,
+        AGENT_JOURNAL_THREAD_SCOPE,
+        submission('next'),
+        words('next turn')
+      )
+    ).toEqual([])
+  } finally {
+    await rig.dispose()
+  }
 })
 
 it('leaves excluded and unread bash rows out of provider handoff excerpts', () => {

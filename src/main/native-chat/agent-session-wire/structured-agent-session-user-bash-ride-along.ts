@@ -22,7 +22,7 @@ type UserBashRideAlongJournal = Pick<AgentSessionJournal, 'appendItem'> & {
   reads: Pick<AgentSessionJournal['reads'], 'userBashItems'>
 }
 
-/** Unread non-excluded runs, those a refused send claimed, and those this send claimed (a retry re-carries them). */
+/** Completed, non-excluded runs without a carrier that may have reached the provider. */
 export async function carriedUserBashItems(
   journal: UserBashRideAlongJournal,
   turnScope: AgentJournalTurnScope,
@@ -39,33 +39,41 @@ export async function carriedUserBashItems(
   }
   return items.flatMap(({ body: item }) => {
     const record = item.kind === 'status' ? userBashOf(item) : null
-    return record &&
+    return record?.state === 'completed' &&
       !record.excluded &&
-      (record.readWith === undefined ||
-        record.readWith === submission.clientMessageId ||
-        refused(record.readWith))
+      (record.readWith === undefined || refused(record.readWith))
       ? [record]
       : []
   })
 }
 
-/** Revise each run as read with this send once dispatch is admitted: at most once to the agent. */
+/** Persist the carrier before dispatch; at-least-once delivery may still re-send after a lost provider ack. */
 export async function markUserBashItemsRead(
   journal: UserBashRideAlongJournal,
   records: readonly UserBashJournalRecord[],
   clientMessageId: string,
   fence: number
 ): Promise<void> {
+  const { items } = await journal.reads.userBashItems()
+  const currentByRunId = new Map<string, UserBashJournalRecord>()
+  for (const { body: item } of items) {
+    const current = item.kind === 'status' ? userBashOf(item) : null
+    if (current) {
+      currentByRunId.set(current.runId, current)
+    }
+  }
   for (const record of records) {
-    if (record.readWith === clientMessageId) {
+    const current = currentByRunId.get(record.runId) ?? record
+    if (current.readWith === clientMessageId) {
       continue
     }
-    const read = { ...record, readWith: clientMessageId }
+    const read = { ...current, readWith: clientMessageId }
     await journal.appendItem(
       { provider: 'orca', clientMessageId: userBashClientMessageId(record.runId) },
       userBashBody(read),
       { fence, turnScope: AGENT_JOURNAL_THREAD_SCOPE }
     )
+    currentByRunId.set(record.runId, read)
   }
 }
 

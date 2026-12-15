@@ -39,6 +39,12 @@ export type StructuredAgentSessionRideAlong = {
   /** Claims what rides, after the pending write. A fresh agent started for this send reads the host's
    *  context again, so it never gets what its start already gave it. */
   claim: (fence: number, turnScope: AgentJournalTurnScope) => Promise<void>
+  reserveUserBash: (
+    fence: number,
+    turnScope: AgentJournalTurnScope,
+    serialize: (write: () => Promise<void>) => Promise<void>,
+    isCurrent: () => boolean
+  ) => Promise<void>
   /** Reads and writes any owed replacement history outside the chat's serialized queue. */
   prepareCatchUp: (signal?: AbortSignal) => Promise<void>
   /** `sent` with what rides along, behind any provider `handoff` context. */
@@ -79,6 +85,7 @@ export function structuredAgentSessionRideAlong(
   let plan: Awaited<ReturnType<typeof readPlan>> = null
   let results: AutomationResultNote[] = []
   let userBash: UserBashJournalRecord[] = []
+  let userBashReserved = false
   let mentions: string | null = null
   /** The provider context the plan was read against; its receipt lands only in that one. */
   let context: string | null = null
@@ -121,7 +128,19 @@ export function structuredAgentSessionRideAlong(
       mentions = named ?? null
       results = await carriedAutomationResults(ctx.journal, scope, submission, body)
       await markAutomationResultsRead(ctx.journal, results, submission.clientMessageId, fence)
-      userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
+    },
+    reserveUserBash: async (fence, scope, serialize, isCurrent) => {
+      if (userBashReserved || !sendCarriesRideAlong(scope, submission, body)) {
+        return
+      }
+      await serialize(async () => {
+        if (!isCurrent()) {
+          return
+        }
+        userBash = await carriedUserBashItems(ctx.journal, scope, submission, body)
+        await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
+        userBashReserved = true
+      })
     },
     prepareCatchUp: async (signal) => {
       if (!replacementTarget || signal?.aborted) {
@@ -180,7 +199,6 @@ export function structuredAgentSessionRideAlong(
           ctx.catchUpFailures
         )
       }
-      await markUserBashItemsRead(ctx.journal, userBash, submission.clientMessageId, fence)
       const writeReceipt = ctx.recordRanOptions?.instructions
       if (!plan) {
         return

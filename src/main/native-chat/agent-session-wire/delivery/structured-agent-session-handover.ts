@@ -1,5 +1,3 @@
-// Commit pending/settlement around an external provider call so concurrent sends remain acceptable.
-
 import {
   abortedDispatch,
   dispatchSafely,
@@ -145,12 +143,12 @@ export async function beginSubmissionHandover(
   }
   let baselineCaptured = false
   const ensurePreDispatchBaseline = async (allowSnapshot: boolean): Promise<void> => {
-    if (isSignalAborted(attempt?.signal) || !ownsChild()) {
+    if (attempt?.signal.aborted || !ownsChild()) {
       return
     }
     const shouldSnapshot = allowSnapshot && !baselineCaptured && body.origin !== 'automation-run'
     await runPreDispatchBaseline(ctx, clientMessageId, attempt?.signal, !shouldSnapshot)
-    if (shouldSnapshot && !isSignalAborted(attempt?.signal)) {
+    if (shouldSnapshot && !attempt?.signal.aborted) {
       baselineCaptured = true
     }
   }
@@ -169,16 +167,14 @@ export async function beginSubmissionHandover(
     }
     return outgoing()
   }
-  // Preserve handover time so turn-open cannot re-anchor elapsed work.
-  let requestedAt: number
-  try {
-    requestedAt = await structuredAgentSessionHandoverOrigin(ctx.journal, submission)
-  } catch (error) {
-    attempt?.end()
-    release?.()
-    released()
-    throw error
-  }
+  const requestedAt = await structuredAgentSessionHandoverOrigin(ctx.journal, submission).catch(
+    (error: unknown) => {
+      attempt?.end()
+      release?.()
+      released()
+      throw error
+    }
+  )
   return {
     run: async (commit) => {
       try {
@@ -196,15 +192,21 @@ export async function beginSubmissionHandover(
                 await rideAlong.prepareCatchUp(attempt?.signal)
                 await ensurePreDispatchBaseline(turnScope.kind === 'thread')
                 if (
-                  !isSignalAborted(attempt?.signal) &&
+                  !attempt?.signal.aborted &&
                   ownsChild() &&
                   ctx.continueInput &&
                   (await ctx.accountRefreshDue?.(attempt?.signal))
                 ) {
                   throw new StructuredAgentSessionInputNotAdmitted(undefined, 'account')
                 }
+                await rideAlong.reserveUserBash(
+                  ctx.fence,
+                  turnScope,
+                  commit,
+                  () => !attempt?.signal.aborted && ownsChild()
+                )
               }
-              unwritten = attempt?.signal.aborted === true
+              unwritten = Boolean(attempt?.signal.aborted)
               outcome = unwritten
                 ? abortedDispatch(ctx, attempt?.signal, queued)
                 : ownsChild()
@@ -305,8 +307,4 @@ export async function beginSubmissionHandover(
       }
     }
   }
-}
-
-function isSignalAborted(signal: AbortSignal | undefined): boolean {
-  return signal?.aborted === true
 }
