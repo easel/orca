@@ -483,12 +483,10 @@ describe('structured-agent-session user bash RPC', () => {
     expect(stopped).toEqual(['pty-1'])
   })
 
-  it('excludes an existing run without calling host.send', async () => {
-    const host = hostStub()
-    const send = vi.spyOn(host, 'send')
+  it('refuses excluding a run that is still running', async () => {
     const appendItem = vi.fn(async () => undefined)
     setStructuredAgentSessionHost(
-      Object.assign(host, {
+      Object.assign(hostStub(), {
         attentionReads: {
           sessionLocation: () => localLocation
         },
@@ -530,12 +528,122 @@ describe('structured-agent-session user bash RPC', () => {
         methods
       )
     ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Cannot exclude a Bash Mode run that is still running.' }
+    })
+    expect(appendItem).not.toHaveBeenCalled()
+  })
+
+  it('refuses excluding a run the agent already read', async () => {
+    const appendItem = vi.fn(async () => undefined)
+    setStructuredAgentSessionHost(
+      Object.assign(hostStub(), {
+        attentionReads: {
+          sessionLocation: () => localLocation
+        },
+        conversation: async () => ({
+          journal: {
+            reads: {
+              userBashItems: async () => ({
+                sessionId: SESSION,
+                cursor: { epoch: 'e1', sequence: 1 },
+                items: [
+                  {
+                    itemId: 'item:1',
+                    revision: 1,
+                    sequence: 1,
+                    observedAt: 1,
+                    body: userBashBody({
+                      ...RUN_RECORD,
+                      state: 'completed',
+                      exitCode: 0,
+                      readWith: 'msg-1'
+                    })
+                  }
+                ],
+                submissions: []
+              })
+            },
+            appendItem
+          }
+        }),
+        serialize: async (_id: string, task: () => Promise<void>) => {
+          await task()
+        },
+        deps: {
+          store: { getConversation: () => ({ currentFence: 1 }) }
+        }
+      })
+    )
+    await expect(
+      call(
+        'agentSession.excludeUserBash',
+        { sessionId: SESSION, runId: RUN_RECORD.runId, excluded: true },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({
+      ok: false,
+      error: { message: 'Cannot exclude a Bash Mode run the agent already read.' }
+    })
+    expect(appendItem).not.toHaveBeenCalled()
+  })
+
+  it('excludes an existing run without calling host.send', async () => {
+    const host = hostStub()
+    const send = vi.spyOn(host, 'send')
+    const appendItem = vi.fn(async () => undefined)
+    setStructuredAgentSessionHost(
+      Object.assign(host, {
+        attentionReads: {
+          sessionLocation: () => localLocation
+        },
+        conversation: async () => ({
+          journal: {
+            reads: {
+              userBashItems: async () => ({
+                sessionId: SESSION,
+                cursor: { epoch: 'e1', sequence: 1 },
+                items: [
+                  {
+                    itemId: 'item:1',
+                    revision: 1,
+                    sequence: 1,
+                    observedAt: 1,
+                    body: userBashBody({ ...RUN_RECORD, state: 'completed', exitCode: 0 })
+                  }
+                ],
+                submissions: []
+              })
+            },
+            appendItem
+          }
+        }),
+        serialize: async (_id: string, task: () => Promise<void>) => {
+          await task()
+        },
+        deps: {
+          store: { getConversation: () => ({ currentFence: 1 }) }
+        }
+      })
+    )
+    const completed = { ...RUN_RECORD, state: 'completed' as const, exitCode: 0 }
+    await expect(
+      call(
+        'agentSession.excludeUserBash',
+        { sessionId: SESSION, runId: RUN_RECORD.runId, excluded: true },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({
       ok: true,
       result: { runId: RUN_RECORD.runId, excluded: true }
     })
     expect(appendItem).toHaveBeenCalledWith(
       { provider: 'orca', clientMessageId: userBashClientMessageId(RUN_RECORD.runId) },
-      userBashBody({ ...RUN_RECORD, excluded: true }),
+      userBashBody({ ...completed, excluded: true }),
       expect.objectContaining({ turnScope: { kind: 'thread' } })
     )
     expect(send).not.toHaveBeenCalled()

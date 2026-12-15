@@ -59,6 +59,10 @@ function refuseUserBashOnHost(message: string): never {
   )
 }
 
+function refuseUserBashExclude(message: string): never {
+  throw new Error(message)
+}
+
 function requireLocalSessionWorkspace(
   host: StructuredAgentSessionHost,
   sessionId: string
@@ -180,6 +184,14 @@ async function handleExcludeUserBash(
         { reason: 'requestMalformed' },
         'agent_session_operation_invalid'
       )
+    }
+    if (excluded) {
+      if (record.state === 'running') {
+        refuseUserBashExclude('Cannot exclude a Bash Mode run that is still running.')
+      }
+      if (record.readWith !== undefined) {
+        refuseUserBashExclude('Cannot exclude a Bash Mode run the agent already read.')
+      }
     }
     if ((record.excluded === true) !== excluded) {
       await appendUserBashRecord(host, sessionId, {
