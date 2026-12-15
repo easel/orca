@@ -1,9 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type * as pty from 'node-pty'
-import {
-  PENDING_PRE_LISTENER_DATA_MAX_CHARS,
-  PtyPreListenerEvents
-} from './pre-listener-events'
+import { PENDING_PRE_LISTENER_DATA_MAX_CHARS, PtyPreListenerEvents } from './pre-listener-events'
 import { createDaemonPtySubprocessHandle } from './subprocess-handle'
 
 const OVER_CAP = PENDING_PRE_LISTENER_DATA_MAX_CHARS + 64

@@ -39,10 +39,7 @@ import {
   isCwdReadableByThisProcess
 } from './terminal-host-session-process'
 import type { TerminalHostSessionCreateDependencies } from './terminal-host-session-create'
-import {
-  createBoundedOneShotCapture,
-  wrapOneShotSubprocess
-} from './one-shot-output-capture'
+import { createBoundedOneShotCapture, wrapOneShotSubprocess } from './one-shot-output-capture'
 const oneShotOutputBySession = new WeakMap<Session, () => string>()
 
 export function isOneShotSession(session: Session): boolean {
@@ -143,8 +140,7 @@ export async function spawnAndPublishSession(
   let recordRoot = (root: WslGuestRoot): void => {
     heldRoot = root
   }
-  const oneShotCapture =
-    opts.oneShotCommand !== undefined ? createBoundedOneShotCapture() : null
+  const oneShotCapture = opts.oneShotCommand !== undefined ? createBoundedOneShotCapture() : null
   const sessionSubprocess: SubprocessHandle =
     oneShotCapture === null ? subprocess : wrapOneShotSubprocess(subprocess, oneShotCapture)
   const session = new Session({

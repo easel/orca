@@ -59,7 +59,8 @@ export function createDaemonPtySubprocessHandle(args: {
   physical.observeExit()
   const events = new PtyPreListenerEvents(args.retainStartupOutput === true)
   // I/O failure is not exit evidence; keep termination and producer flow control available.
-  let dead = false, ioFailed = false
+  let dead = false,
+    ioFailed = false
   let disposed = false
   let masterRetired = false
   let masterError: string | null = null

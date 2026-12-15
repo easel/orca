@@ -99,7 +99,8 @@ export type NativeChatTextBlock = {
   lookAroundOff?: LookAroundOffNote
   /** Failed tidy-ups turned Tidy-up off: the line says how many and the last error. */
   tidyUpOff?: TidyUpOffNote
-} & NativeChatBotCardFields & NativeChatUserBashTextBlockFields
+} & NativeChatBotCardFields &
+  NativeChatUserBashTextBlockFields
 
 /** Tool arguments remain unknown because provider shapes differ; renderers preview the serialized payload. */
 export type NativeChatToolCallBlock = NativeChatToolCallBlockMetadata & {
