@@ -1,4 +1,4 @@
-import { randomBytes, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { getAppEnvironment } from '../../../shared/app-lifecycle/app-environment'
 import { resolveAotDaemonRustPtyHostBin } from './daemon-launched-child-spawn'
 import { childProcessHasExited } from '@orca/process-host/process-tree-termination'
@@ -26,7 +26,10 @@ import {
 } from '../executable-host/linux/daemon-appimage-launch'
 import { resolveAppImageGenerationDaemonLaunch } from '../executable-host/linux/daemon-appimage-generation-launch'
 import { waitForAppImageCopyPreExtraction } from '../../cli/appimage/appimage-copy-pre-extraction'
-import { macDaemonForkDowngradesLaunchd } from '../executable-host/macos/macos-daemon-fork-reason'
+import {
+  getLastMacDaemonForkReason,
+  macDaemonForkDowngradesLaunchd
+} from '../executable-host/macos/macos-daemon-fork-reason'
 import { launchMacDaemonFromStableBundle } from '../executable-host/macos/macos-daemon-launchd'
 import { DAEMON_RECOVERY_BUDGET_MS, daemonRecoveryProbeTimeoutMs } from './daemon-recovery-budget'
 import {
@@ -150,7 +153,7 @@ export function createOutOfProcessLauncher(
         }
         // Never downgrade a healthy packaged macOS launchd incumbent to an Electron fork during staged handover.
         if (overrides.stagedMacHandover && macDaemonForkDowngradesLaunchd()) {
-          return { kind: 'declined' as const }
+          return { kind: 'declined' as const, reason: getLastMacDaemonForkReason() }
         }
         const relocatedHost = await materializeRelocatedDaemonHost()
         if (overrides.pruneStaging) {
@@ -162,7 +165,6 @@ export function createOutOfProcessLauncher(
             ? Promise.resolve(undefined)
             : resolveAotDaemonRustPtyHostBin(relocatedHost?.execPath)
         ])
-        const oneShotIsolationAuthToken = randomBytes(32).toString('hex')
         const launched = await launchDaemonChild({
           ...targetParams,
           forkEntryPath: relocatedHost ? relocatedHost.entryPath : entryPath,
@@ -170,10 +172,9 @@ export function createOutOfProcessLauncher(
           appImage: relocatedHost ? undefined : (appImage ?? undefined),
           extractedGeneration: overrides.gen ?? undefined,
           fdClosingExec,
-          rustPtyHostBin,
-          oneShotIsolationAuthToken
+          rustPtyHostBin
         })
-        return { kind: 'child' as const, launched, oneShotIsolationAuthToken }
+        return { kind: 'child' as const, launched }
       }
       const refreshAppImageGeneration = async () => {
         if (
@@ -206,14 +207,14 @@ export function createOutOfProcessLauncher(
                   macDeadlineMs: launchStartedAtMs + MAC_STABLE_LAUNCH_HANDOFF_MS,
                   gen: await refreshAppImageGeneration()
                 })
+                if (staged.kind === 'declined') {
+                  throw new Error(
+                    `macOS launchd staged launch declined: ${staged.reason ?? 'unknown'}`
+                  )
+                }
                 return staged.kind === 'mac'
                   ? staged.handle
-                  : staged.kind === 'declined'
-                    ? null
-                    : {
-                        oneShotIsolationAuthToken: staged.oneShotIsolationAuthToken,
-                        shutdown: () => terminateLaunchedDaemonChild(staged.launched.child)
-                      }
+                  : { shutdown: () => terminateLaunchedDaemonChild(staged.launched.child) }
               }
             })
       const preservedHandle = await prepareDaemonReplacement({
@@ -242,7 +243,6 @@ export function createOutOfProcessLauncher(
         )
       }
       let launched
-      let oneShotIsolationAuthToken: string | undefined
       try {
         const spawned = await spawnDaemonProcess({
           macLabelSuffix: policy.macLaunchdLabelSuffix,
@@ -254,7 +254,6 @@ export function createOutOfProcessLauncher(
           return spawned.handle
         }
         launched = spawned.launched
-        oneShotIsolationAuthToken = spawned.oneShotIsolationAuthToken
       } catch (error) {
         if (!(error instanceof DaemonEndpointUnavailableError) || error.reason !== 'occupied') {
           throw error
@@ -267,10 +266,7 @@ export function createOutOfProcessLauncher(
 
       try {
         return await leaseHandle(
-          {
-            oneShotIsolationAuthToken,
-            shutdown: () => terminateLaunchedDaemonChild(launched.child)
-          },
+          { shutdown: () => terminateLaunchedDaemonChild(launched.child) },
           { expectedIdentity: launched.identity }
         )
       } catch (error) {

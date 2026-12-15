@@ -18,6 +18,7 @@ import {
   broadcastGitHubWorkItemMutation,
   parseGitHubWorkItemMutation
 } from '../source-control/github-work-item-mutation-events'
+import { routeAgentStatusHostSend } from './backend-core-ipc-forwarding'
 import { DesktopRuntimeSenderLifecycle } from './desktop-runtime-sender-lifecycle'
 import { windowOfSender } from '../../window/app-window-registry'
 import { assertFullTrustDesktopIpcSender } from '../../runtime/rpc/methods/structured-sessions/user-bash/user-bash-gate'
@@ -245,6 +246,9 @@ export function createBackendRuntimeForwarder(
           if (mutation) {
             broadcastGitHubWorkItemMutation(mutation, parsed.senderId ?? undefined)
           }
+          return null
+        }
+        if (routeAgentStatusHostSend(parsed.channel, parsed.args)) {
           return null
         }
         if (parsed.channel === 'aiVault:scanProgress') {

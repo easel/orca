@@ -5,9 +5,9 @@ import { NativeChatStructuredDockFooter } from './pane/dock/NativeChatStructured
 import { NativeChatStructuredPromptCard } from './prompts/NativeChatStructuredPromptCard'
 import { nativeChatStructuredAsyncQuestion } from './prompts/NativeChatStructuredAsyncQuestion'
 import { NativeChatPromptSlotNotices } from './composer/controls/NativeChatComposerNotices'
-import { NativeChatQueuedMessageList } from './queue/NativeChatQueuedMessageList'
 import { cancelStructuredPrompt } from './session/structured/writes/native-chat-structured-stop-controls'
-import { NativeChatStructuredComposerTabStrips } from '@/components/native-chat/pane/actions/NativeChatStructuredComposerTabStrips'
+import type { NativeChatStructuredComposerTabStrips } from '@/components/native-chat/pane/actions/NativeChatStructuredComposerTabStrips'
+import { NativeChatStructuredComposerTrayStack } from '@/components/native-chat/pane/actions/NativeChatStructuredComposerTabStrips'
 import type { NativeChatStructuredComposerTransport } from './composer/submit/native-chat-structured-composer-transport'
 import type { useStructuredAgentSession } from './session/structured/use-structured-agent-session'
 import type { useStructuredChatLiveSession } from './session/structured/use-structured-chat-live-session'
@@ -16,6 +16,7 @@ import type { useStructuredPromptResponseHold } from './prompts/use-structured-p
 import type { NativeChatStructuredViewProps } from './native-chat-view-types'
 import type { StructuredPromptItem } from '../../../../shared/agent-session/view/structured-agent-session-message-projection'
 import type { AgentType } from '../../../../shared/agent-status/contracts/agent-status-types'
+import type { NativeChatQueuedMessageList } from './queue/NativeChatQueuedMessageList'
 
 type Controller = ReturnType<typeof useStructuredAgentSession>
 type Session = ReturnType<typeof useStructuredChatLiveSession>
@@ -34,6 +35,7 @@ export function NativeChatStructuredSessionComposerRegion({
   isFocusedGroup,
   focusComposer,
   imageRuntimeContext,
+  hidePreWorkSwitchUi,
   transport,
   controller,
   session,
@@ -67,6 +69,7 @@ export function NativeChatStructuredSessionComposerRegion({
   isFocusedGroup: boolean
   focusComposer: () => void
   imageRuntimeContext: Parameters<typeof NativeChatStructuredComposerTabStrips>[0]['runtimeContext']
+  hidePreWorkSwitchUi: boolean
   transport: NativeChatStructuredComposerTransport
   controller: Controller
   session: Session
@@ -90,19 +93,6 @@ export function NativeChatStructuredSessionComposerRegion({
     <NativeChatUsageLimitActionsProvider {...usageProviderProps}>
       {subagentsDock}
       <NativeChatPairedServerAskStack {...pairedAsks} />
-      {prompt ? null : (
-        <NativeChatStructuredComposerTabStrips
-          runtimeContext={imageRuntimeContext}
-          threadGoal={controller.threadGoal}
-          transport={transport}
-          isWorking={controller.isWorking}
-          isVisible={isVisible}
-          turnId={controller.turnId}
-          workingStartedAt={controller.workingStartedAt}
-          target={activeProps.target}
-          focusComposer={focusComposer}
-        />
-      )}
       {composerShown ? null : <NativeChatPromptSlotNotices notices={notices} />}
       {subagentsPromptSlot(
         <NativeChatStructuredPromptCard
@@ -124,14 +114,20 @@ export function NativeChatStructuredSessionComposerRegion({
         />
       )}
       {nativeChatStructuredAsyncQuestion(activeProps, controller, session, transport, submits)}
-      <NativeChatQueuedMessageList
-        controller={submits.queuedMessages}
-        chatWorktreeId={ownerWorktreeId ?? null}
-        agentName={agentLabel}
-        statedFailures={startFailures}
-        steerHeld={steerHeld}
-        focusComposer={focusComposer}
-        editAttachTo={{ terminalTabId: tabId, agent: activeAgent, transport }}
+      <NativeChatStructuredComposerTrayStack
+        hideTabStrips={prompt !== null}
+        runtimeContext={imageRuntimeContext}
+        {...{ controller, pane: activeProps, transport, focusComposer }}
+        queue={{
+          controller: submits.queuedMessages,
+          chatWorktreeId: ownerWorktreeId ?? null,
+          agentName: agentLabel,
+          statedFailures: startFailures,
+          steerHeld,
+          hideSwitchBadge: hidePreWorkSwitchUi,
+          focusComposer,
+          editAttachTo: { terminalTabId: tabId, agent: activeAgent, transport }
+        }}
       />
       {userBashDock}
       <NativeChatStructuredDockFooter {...dockFooter} />

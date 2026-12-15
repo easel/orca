@@ -1,3 +1,4 @@
+/* eslint-disable max-lines */
 import { NativeChatPromptEditor } from './NativeChatPromptEditor'
 import { notifyNativeChatComposerState } from '../focus/native-chat-composer-mount'
 import type { NativeChatComposerInput } from './native-chat-composer-input'
@@ -23,7 +24,10 @@ import {
 import { NativeChatPromptSuggestionBadge } from './NativeChatPromptSuggestionBadge'
 import { useNativeChatDockJoinedCard } from '../../pane/dock/native-chat-dock-joined-card'
 import type { NativeChatComposerBashMode } from '../submit/native-chat-structured-composer-transport'
-import { nativeChatComposerBashFieldProps, nativeChatComposerEditorPlaceholder } from '../../user-bash/NativeChatUserBashDock'
+import {
+  nativeChatComposerBashFieldProps,
+  nativeChatComposerEditorPlaceholder
+} from '../../user-bash/NativeChatUserBashDock'
 
 function noop(): void {}
 
@@ -230,14 +234,11 @@ export function NativeChatComposerField({
   return (
     <div
       data-composer-field={launch ? undefined : ''}
-      className={cn(!launch && '@container/composer-field shrink-0')}
+      className={cn(!launch && '@container/composer-field shrink-0', docked && 'bg-chat-pane')}
     >
       <div className={docked ? 'native-chat-composer-gutter pt-2 pb-4' : undefined}>
         <div
-          className={cn(
-            'relative w-full',
-            docked && 'pointer-events-auto mx-auto max-w-(--chat-content-max-width)'
-          )}
+          className={cn('relative w-full', docked && 'mx-auto max-w-(--chat-content-max-width)')}
         >
           <NativeChatComposerMenus
             autocomplete={autocomplete}
@@ -279,8 +280,8 @@ export function NativeChatComposerField({
               !launch && 'native-chat-composer-card',
               launch
                 ? 'border-foreground/10 bg-background dark:bg-foreground/[0.04]'
-                : (bashField.shellCard ??
-                    'border-chat-composer-border bg-chat-canvas bg-[linear-gradient(var(--chat-composer-surface),var(--chat-composer-surface))]'),
+                : (bashField.shellCard ?? 'border-chat-composer-border bg-chat-composer-surface'),
+              // Contain caret-blink repaint to the composer; keep 4px slack around overhanging attachment buttons, while menus use portals.
               '[contain:paint]',
               glowing && 'native-chat-composer-glow'
             )}
@@ -328,7 +329,19 @@ export function NativeChatComposerField({
                     ? `${pickerListboxId}-option-${Math.min(activeSuggestion, optionCount - 1)}`
                     : undefined
                 }
-                placeholder={nativeChatComposerEditorPlaceholder({ launchPrompt, editSession, goalMode, bashField, placeholderHint, suggestion: placeholderSuggestion, idleHint, hasPty, canSend, afterStop, t })}
+                placeholder={nativeChatComposerEditorPlaceholder({
+                  launchPrompt,
+                  editSession,
+                  goalMode,
+                  bashField,
+                  placeholderHint,
+                  suggestion: placeholderSuggestion,
+                  idleHint,
+                  hasPty,
+                  canSend,
+                  afterStop,
+                  t
+                })}
                 // Let layout handle wrapping and touch targets without JS measurement: docked chat caps the composer at 50% of the pane (8–20 lines, subtracting calc(var(--spacing)*25) for ~98px chrome, and yielding under 60cqh minus chrome/attachment height on short panes so NativeChatDock stays at level 0); launch prompt caps at 6 lines; queued edit at 8 lines.
                 // An empty launch prompt also grows to fit a wrapping placeholder: a paragraph-wide float that keeps its height, with a zero-width margin box so the caret line stays put.
                 className={cn(
