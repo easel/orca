@@ -54,6 +54,36 @@ export function collectWorktreePtyIds(
   return ptyIds
 }
 
+/** Private capture PTYs included only when `includeOwnedUserBash` is true. */
+export function collectOwnedUserBashPtyIds(
+  leaves: Iterable<{ worktreeId: string; ptyId: string | null }>,
+  ptysById: ReadonlyMap<string, WorktreePtyCollectionRecord>,
+  worktreeId: string,
+  hostFence: WorktreePtyHostFence,
+  list: PtyList | 'every',
+  includeDisconnected = false
+): Set<string> {
+  const withPrivate = collectWorktreePtyIds(
+    leaves,
+    ptysById,
+    worktreeId,
+    hostFence,
+    list,
+    includeDisconnected,
+    true
+  )
+  const sharedOnly = collectWorktreePtyIds(
+    leaves,
+    ptysById,
+    worktreeId,
+    hostFence,
+    list,
+    includeDisconnected,
+    false
+  )
+  return new Set([...withPrivate].filter((ptyId) => !sharedOnly.has(ptyId)))
+}
+
 /** Drops PTYs whose workspace only a cwd guess named; worktree-scoped stops never act on one (#36716). */
 export function withoutCwdGuesses(
   ptysById: ReadonlyMap<string, RuntimePtyWorktreeRecord>,

@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import { USER_BASH_TERMINAL_ID_PREFIX } from '../../../../shared/native-chat/user-bash/user-bash-terminal-id'
-import { collectWorktreePtyIds, type WorktreePtyCollectionRecord } from './worktree-pty-collection'
+import {
+  collectOwnedUserBashPtyIds,
+  collectWorktreePtyIds,
+  type WorktreePtyCollectionRecord
+} from './worktree-pty-collection'
 
 const WORKTREE_ID = 'ws-1'
 const PRIVATE_PTY = `${USER_BASH_TERMINAL_ID_PREFIX}capture`
@@ -59,5 +63,15 @@ describe('collectWorktreePtyIds user-bash caller scope', () => {
         true
       )
     ).toEqual(new Set([PRIVATE_PTY, SHARED_PTY]))
+  })
+
+  it('isolates private capture ids for a silent owner cleanup pass', () => {
+    const leaves = [
+      { worktreeId: WORKTREE_ID, ptyId: PRIVATE_PTY },
+      { worktreeId: WORKTREE_ID, ptyId: SHARED_PTY }
+    ]
+    expect(collectOwnedUserBashPtyIds(leaves, ptysById, WORKTREE_ID, hostFence, 'host')).toEqual(
+      new Set([PRIVATE_PTY])
+    )
   })
 })
