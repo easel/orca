@@ -362,6 +362,67 @@ describe('structured-agent-session user bash RPC', () => {
     vi.useRealTimers()
   })
 
+  it('retries a deferred exit record on the next startUserBash', async () => {
+    vi.useFakeTimers()
+    let completedAttempts = 0
+    const rows = warmHost({}, (body) => {
+      if (body.userBash.state === 'completed') {
+        completedAttempts += 1
+        if (completedAttempts === 1) {
+          throw new Error('journal permanently unavailable')
+        }
+      }
+    })
+    const exited = Promise.withResolvers<() => void>()
+    const runtime = {
+      subscribeToPtyExit: (_ptyId: string, listener: () => void) => {
+        exited.resolve(listener)
+        return () => {}
+      },
+      waitForTerminal: async () => ({ exitCode: 4 })
+    }
+    await call(
+      'agentSession.startUserBash',
+      { sessionId: SESSION, command: 'pwd' },
+      desktopClient,
+      runtime,
+      methods
+    )
+    const notifyExit = await exited.promise
+    notifyExit()
+    while (completedAttempts === 0) {
+      await vi.runOnlyPendingTimersAsync()
+    }
+    const maxTicks = Math.ceil(USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS / 50) + 8
+    for (let tick = 0; tick < maxTicks; tick += 1) {
+      await vi.runOnlyPendingTimersAsync()
+    }
+    const runId = [...rows.values()][0]?.userBash.runId
+    expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({ state: 'running' })
+
+    launchUserBashPty.mockResolvedValueOnce({
+      status: 'running',
+      ptyId: 'pty-2',
+      handle: 'handle-2',
+      cwd: '/repo',
+      shell: '/bin/zsh'
+    })
+    await call(
+      'agentSession.startUserBash',
+      { sessionId: SESSION, command: 'id' },
+      desktopClient,
+      runtime,
+      methods
+    )
+    await vi.waitFor(() =>
+      expect(rows.get(userBashClientMessageId(runId))?.userBash).toMatchObject({
+        state: 'completed',
+        exitCode: 4
+      })
+    )
+    vi.useRealTimers()
+  })
+
   it('finishes the durable row after a failed exit update', async () => {
     const firstCompletion = Promise.withResolvers<void>()
     let failed = false

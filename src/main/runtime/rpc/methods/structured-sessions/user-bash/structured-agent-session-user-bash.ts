@@ -1,12 +1,8 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { AGENT_JOURNAL_THREAD_SCOPE } from '../../../../../../shared/agent-session/journal/agent-session-journal-types'
 import { agentSessionRefusalError } from '../../../../../../shared/agent-session/failures/agent-session-wire-refusals'
 import { isNativeLocalLocation } from '../../../../../../shared/execution-host/execution-host'
-import {
-  capUserBashOutput,
-  USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS
-} from '../../../../../../shared/native-chat/user-bash/user-bash-limits'
+import { capUserBashOutput } from '../../../../../../shared/native-chat/user-bash/user-bash-limits'
 import {
   userBashBody,
   userBashClientMessageId,
@@ -17,15 +13,15 @@ import {
   ExcludeUserBashParams,
   StartUserBashParams
 } from '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-user-bash-params'
-import { attachUserBashCapture } from '../../../../../native-chat/user-bash/user-bash-capture'
 import { launchUserBashPty } from '../../../../../native-chat/user-bash/user-bash-pty-launch'
 import { writeUserBashSpill } from '../../../../../native-chat/user-bash/user-bash-spill'
 import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
 import { structuredAgentSessionConversationFence } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-provider-child'
-import type { OrcaRuntimeService } from '../../../../orca-runtime'
 import { defineMethod, type RpcContext } from '../../../core'
 import { requireStructuredSessionHost as requireSessionHost } from '../creation/structured-agent-session-gate'
 import { requireHumanDesktopRpcCaller } from './user-bash-gate'
+import { retryDeferredUserBashExitWrites } from './user-bash-exit-record-retry'
+import { recordRunningUserBash } from './user-bash-run-recording'
 
 const USER_BASH_HOST_UNAVAILABLE_RE =
   /one_shot_isolation_|User bash launch is only supported|Workspace has no working directory/
@@ -98,114 +94,6 @@ async function readUserBashRecord(
   return undefined
 }
 
-async function completeUserBashRun(
-  host: StructuredAgentSessionHost,
-  runtime: OrcaRuntimeService,
-  sessionId: string,
-  runId: string,
-  handle: string,
-  capture: ReturnType<typeof attachUserBashCapture>
-): Promise<void> {
-  let exitCode: number | null = null
-  let captured: Awaited<ReturnType<typeof capture.finish>> = null
-  try {
-    const waited = await runtime.waitForTerminal(handle, { condition: 'exit', timeoutMs: 5_000 })
-    exitCode = waited.exitCode
-    captured = await capture.finish(exitCode)
-  } catch (error) {
-    console.warn('[user-bash] failed to capture output on exit', { sessionId, runId, error })
-  } finally {
-    capture.dispose()
-  }
-
-  const completedAt = Date.now()
-  let retryMs = 100
-  let spentRetryMs = 0
-  for (;;) {
-    try {
-      await host.serialize(sessionId, async () => {
-        const current = await readUserBashRecord(host, sessionId, runId)
-        if (current?.state === 'running') {
-          await appendUserBashRecord(host, sessionId, {
-            ...current,
-            state: 'completed',
-            completedAt,
-            exitCode,
-            ...(captured ? { output: captured.output, spillPath: captured.spillPath } : {}),
-            ...(captured?.usedAlternateScreen ? { usedAlternateScreen: true } : {})
-          })
-        }
-      })
-      return
-    } catch (error) {
-      if (retryMs === 100) {
-        console.warn('[user-bash] retrying the exit record', { sessionId, runId, error })
-      }
-      if (!host.deps.store.getConversation(sessionId)) {
-        return
-      }
-      spentRetryMs += retryMs
-      if (spentRetryMs > USER_BASH_EXIT_WRITE_RETRY_BUDGET_MS) {
-        console.warn('[user-bash] exit record retry budget exhausted', { sessionId, runId })
-        return
-      }
-      await delay(retryMs, undefined, { ref: false })
-      retryMs = Math.min(retryMs * 2, 30_000)
-    }
-  }
-}
-
-async function recordRunningUserBash(
-  host: StructuredAgentSessionHost,
-  runtime: OrcaRuntimeService,
-  sessionId: string,
-  record: UserBashJournalRecord,
-  handle: string
-): Promise<void> {
-  const exit = Promise.withResolvers<void>()
-  let capture: ReturnType<typeof attachUserBashCapture> | undefined
-  let unsubscribe: (() => void) | undefined
-  try {
-    capture = attachUserBashCapture(runtime, { ptyId: record.ptyId })
-    unsubscribe = runtime.subscribeToPtyExit(record.ptyId, exit.resolve)
-    await host.serialize(sessionId, () => appendUserBashRecord(host, sessionId, record))
-  } catch (error) {
-    unsubscribe?.()
-    capture?.dispose()
-    const closed = await runtime.closeTerminal(handle).catch(() => null)
-    if (!closed?.ptyKilled) {
-      try {
-        if (!(await runtime.stopUnrecordedUserBashPty(record.ptyId))) {
-          throw new Error('PTY exit could not be confirmed')
-        }
-      } catch (closeError) {
-        console.warn('[user-bash] failed to close an unrecorded run', {
-          sessionId,
-          handle,
-          closeError
-        })
-      }
-    }
-    throw error
-  }
-
-  const finishCapture = capture
-  const stopWatching = unsubscribe
-  void exit.promise
-    .then(() => {
-      stopWatching()
-      return completeUserBashRun(host, runtime, sessionId, record.runId, handle, finishCapture)
-    })
-    .catch((error: unknown) => {
-      finishCapture.dispose()
-      console.warn('[user-bash] failed to finalize a run on exit', {
-        sessionId,
-        runId: record.runId,
-        error
-      })
-    })
-}
-
 async function handleStartUserBash(
   params: {
     sessionId: string
@@ -217,6 +105,12 @@ async function handleStartUserBash(
 ): Promise<{ runId: string; ptyId: string; handle: string; cwd: string }> {
   requireHumanDesktopRpcCaller(ctx)
   const host = requireSessionHost(ctx, params.sessionId)
+  await retryDeferredUserBashExitWrites(
+    host,
+    params.sessionId,
+    (runId) => readUserBashRecord(host, params.sessionId, runId),
+    (record) => appendUserBashRecord(host, params.sessionId, record)
+  )
   const { workspaceId } = requireLocalSessionWorkspace(host, params.sessionId)
   const runId = randomUUID()
   const startedAt = Date.now()
@@ -257,7 +151,15 @@ async function handleStartUserBash(
       })
     )
   } else {
-    await recordRunningUserBash(host, ctx.runtime, params.sessionId, record, launched.handle)
+    await recordRunningUserBash(
+      host,
+      ctx.runtime,
+      params.sessionId,
+      record,
+      launched.handle,
+      (body) => appendUserBashRecord(host, params.sessionId, body),
+      (runId) => readUserBashRecord(host, params.sessionId, runId)
+    )
   }
   return { runId, ptyId: launched.ptyId, handle: launched.handle, cwd: launched.cwd }
 }
