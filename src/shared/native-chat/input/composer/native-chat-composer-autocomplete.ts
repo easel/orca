@@ -39,14 +39,26 @@ export type ComposerAutocomplete =
   | ({ mode: 'slash' } & PickerAutocomplete)
   | { mode: 'mention'; query: string; triggerKey: string }
 
-const EMPTY_DISCOVERY: NativeChatSkillDiscoverySnapshot = { status: 'ready', skills: [] }
+export const LEADING_BASH_TRIGGER = /^\s*!(.*)$/s
 
-/** Whether the caret sits in a token that needs the skill catalog loaded. */
+export function parseComposerBashCommand(
+  draft: string,
+  toggled: boolean
+): { active: boolean; command: string } {
+  const leading = draft.match(LEADING_BASH_TRIGGER)
+  return leading
+    ? { active: true, command: leading[1].trim() }
+    : toggled
+      ? { active: true, command: draft.trim() }
+      : { active: false, command: '' }
+}
+
 export function isSkillPickerTriggered(
   before: string,
-  profile: NativeChatAgentProfile | null
+  profile: NativeChatAgentProfile | null,
+  bashToggled = false
 ): boolean {
-  if (!profile) {
+  if (bashToggled || LEADING_BASH_TRIGGER.test(before) || !profile) {
     return false
   }
   return (
@@ -62,12 +74,16 @@ export function deriveComposerAutocomplete(
   agentCommands: readonly SlashCommandSuggestion[],
   skills: readonly DiscoveredSkill[] = [],
   profile: NativeChatAgentProfile | null = null,
-  discovery: NativeChatSkillDiscoverySnapshot = { ...EMPTY_DISCOVERY, skills },
+  discovery: NativeChatSkillDiscoverySnapshot = { status: 'ready', skills },
   dismissedTriggerKey: string | null = null,
   sessionSkills?: readonly NativeChatSessionSkill[],
   commandAvailable?: (name: string) => boolean,
-  mentionNameMatches?: (query: string) => boolean
+  mentionNameMatches?: (query: string) => boolean,
+  bashToggled = false
 ): ComposerAutocomplete {
+  if (bashToggled || LEADING_BASH_TRIGGER.test(draft)) {
+    return { mode: 'none' }
+  }
   const before = draft.slice(0, caret)
   const leadingMatch = before.match(LEADING_SLASH_TRIGGER)
   if (leadingMatch) {
@@ -83,7 +99,6 @@ export function deriveComposerAutocomplete(
       commandAvailable
     )
   }
-  // Mid-prompt slash tokens use the command menu without dispatch; dollar tokens open the agent’s skills-only menu.
   const sigilQuery = profile?.skillPrefix === '$' ? matchSkillSigil(before) : null
   const midQuery =
     sigilQuery ??
@@ -108,10 +123,7 @@ export function deriveComposerAutocomplete(
         )
   const mention = matchMentionTrigger(before, mentionNameMatches)
   if (mention) {
-    // A new `/` or `$` token after a spaced name opens its own menu when this agent has one;
-    // otherwise it stays part of the name (`@costs $` still finds "Costs $ team").
     if (/\s[/$]\S*$/.test(mention.query) && midQuery !== undefined) {
-      // Escape on that menu closes autocomplete; it doesn't bring the mention list back.
       if (dismissedTriggerKey === `${midPrefix}:${String(midPosition)}`) {
         return { mode: 'none' }
       }
@@ -143,7 +155,6 @@ function deriveSlashAutocomplete(
   if (dismissedTriggerKey === triggerKey) {
     return { mode: 'none' }
   }
-  // Native reports establish availability independently of optional disk scanning.
   const skillsEnabled = profile !== null || (sessionSkills?.length ?? 0) > 0
   const items = buildNativeChatPickerItems(
     agentCommands,
@@ -177,7 +188,6 @@ function deriveSlashAutocomplete(
   }
 }
 
-/** Scanned names take the agent's prefix so they match the names its session reports. */
 export function nativeChatPickerScannedSkills(
   profile: NativeChatAgentProfile | null,
   skills: readonly DiscoveredSkill[]
@@ -192,13 +202,11 @@ export function nativeChatPickerScannedSkills(
   })
 }
 
-// Claude names a plugin skill by its folder, not its frontmatter, under the plugin's namespace.
 function pluginSkillName(skill: DiscoveredSkill): string | null {
   const folder = skillDirectoryName(skill)
   return skill.pluginName && folder ? `${skill.pluginName}:${folder}` : null
 }
 
-/** Replacing across an entire dismissed token starts a new occurrence; typing/deleting within it does not. */
 export function editReplacesTriggerToken(
   previous: string,
   next: string,
@@ -233,24 +241,20 @@ export function editReplacesTriggerToken(
   return commonPrefix < tokenEnd && previous.length - commonSuffix > triggerPosition
 }
 
-// Room member names are short; a longer run after `@` is prose.
 const MAX_SPACED_MENTION = 64
 
-// CJK prose often has no spaces. Keep word-internal @ in emails, package versions and paths literal.
 const MENTION_TRIGGER =
   /(?<![^\s\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}ー，。！？、：；（）【】《》「」『』“”‘’…—])@/gu
 const MENTION_TRIGGER_AT = new RegExp(MENTION_TRIGGER.source, 'uy')
 
 export function isMentionTriggerAt(value: string, at: number): boolean {
   MENTION_TRIGGER_AT.lastIndex = at
-  // A sticky regex reads a negative or NaN lastIndex as 0.
   return value[at] === '@' && MENTION_TRIGGER_AT.test(value)
 }
 
 const LAST_WHITESPACE = /\s\S*$/
 const RUN_SCAN_CHUNK = 256
 
-// Scans back in chunks so a keystroke reads only the trailing whitespace-free run, not the draft.
 function runStartBefore(text: string, end: number): number {
   for (let to = end; to > 0; to -= RUN_SCAN_CHUNK) {
     const from = Math.max(0, to - RUN_SCAN_CHUNK)
@@ -262,15 +266,12 @@ function runStartBefore(text: string, end: number): number {
   return 0
 }
 
-// Later `@`s in the same unspaced run belong to the first one's query, e.g. @assets/图标@2x.
 function firstMentionTriggerInRun(text: string, end: number): number {
   MENTION_TRIGGER.lastIndex = runStartBefore(text, end)
   const trigger = MENTION_TRIGGER.exec(text)
   return trigger && trigger.index < end ? trigger.index : -1
 }
 
-/** The `@` token before the caret: one word, or several while `nameMatches` says a pickable room
- *  member's name still matches them (`@eng n`). A space after a completed name ends the suggestion. */
 export function matchMentionTrigger(
   before: string,
   nameMatches?: (query: string) => boolean
@@ -296,13 +297,10 @@ export function matchMentionTrigger(
   return { query, start }
 }
 
-/** Agents only read `@path` after whitespace, so a reference picked right after a word (unspaced
- *  CJK prose) gets a space before it. */
 export function mentionLead(draft: string, from: number): string {
   return from > 0 && !/\s/.test(draft[from - 1]) ? ' ' : ''
 }
 
-/** Puts a picked reference over `draft[from, to)`, after its `mentionLead`. */
 export function replaceMentionRange(
   draft: string,
   from: number,
