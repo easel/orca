@@ -1,0 +1,330 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { CLI_AGENT_CALLER_CLIENT_CAPABILITY } from '../../../../../../shared/remote-runtime/cli-agent-caller-capability'
+import { LOCAL_EXECUTION_HOST_ID } from '../../../../../../shared/execution-host/execution-host'
+import {
+  ExcludeUserBashParams,
+  StartUserBashParams
+} from '../../../../../../shared/rpc-contract/structured-agent-session/structured-agent-session-user-bash-params'
+import {
+  userBashBody,
+  userBashClientMessageId,
+  type UserBashJournalRecord
+} from '../../../../../../shared/native-chat/user-bash/user-bash-journal-item'
+import { desktopRuntimeDispatchOptions } from '../../../../../ipc/runtime-client/desktop-renderer-runtime-capabilities'
+import { DESKTOP_RPC_CALLER } from '../../../callers/rpc-caller-identity'
+import { RpcDispatcher } from '../../../dispatcher'
+import { setStructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-registry'
+import type { StructuredAgentSessionHost } from '../../../../../native-chat/agent-session-wire/host/structured-agent-session-host'
+import {
+  call,
+  clearStructuredHostStub,
+  hostStub
+} from '../protocol/structured-agent-session-rpc.test-fixture'
+import {
+  SESSION,
+  STRUCTURED_CLIENT
+} from '../protocol/structured-agent-session-rpc-client.test-fixture'
+import { STRUCTURED_AGENT_SESSION_USER_BASH_METHODS } from './structured-agent-session-user-bash'
+
+const launchUserBashPty = vi.hoisted(() => vi.fn())
+const attachUserBashCapture = vi.hoisted(() => vi.fn())
+
+vi.mock('../../../../../native-chat/user-bash/user-bash-pty-launch', () => ({
+  launchUserBashPty
+}))
+
+vi.mock('../../../../../native-chat/user-bash/user-bash-capture', () => ({
+  attachUserBashCapture
+}))
+
+const RUN_RECORD: UserBashJournalRecord = {
+  runId: 'run-1',
+  ptyId: 'pty-1',
+  command: 'echo hi',
+  cwd: '/repo',
+  state: 'running',
+  exitCode: null,
+  startedAt: 1
+}
+
+const localLocation = {
+  executionHostId: LOCAL_EXECUTION_HOST_ID,
+  wslDistro: null,
+  workspaceId: 'workspace-1',
+  workspaceKind: 'git-worktree' as const
+}
+
+function warmHost(overrides: Partial<StructuredAgentSessionHost> = {}): void {
+  const rows: { clientMessageId: string; body: ReturnType<typeof userBashBody> }[] = []
+  const conversation = vi.fn(async () => ({
+    journal: {
+      reads: {
+        userBashItems: async () => ({
+          sessionId: SESSION,
+          cursor: { epoch: 'e1', sequence: 0 },
+          items: rows.map((row, index) => ({
+            itemId: `item:${index}`,
+            revision: 1,
+            sequence: index + 1,
+            observedAt: index + 1,
+            body: row.body
+          })),
+          submissions: []
+        })
+      },
+      appendItem: vi.fn(async (_identity, body) => {
+        if ('clientMessageId' in _identity) {
+          rows.push({ clientMessageId: _identity.clientMessageId, body })
+        }
+      })
+    }
+  }))
+  const serialize = vi.fn(async (_sessionId: string, task: () => Promise<void> | void) => {
+    await task()
+  })
+  setStructuredAgentSessionHost(
+    Object.assign(hostStub(), {
+      attentionReads: {
+        sessionLocation: () => localLocation
+      },
+      conversation,
+      serialize,
+      deps: {
+        ...(hostStub() as unknown as StructuredAgentSessionHost).deps,
+        store: {
+          getConversation: () => ({ currentFence: 1 }),
+          getRecord: () => null
+        }
+      },
+      ...overrides
+    })
+  )
+}
+
+const desktopClient = {
+  ...STRUCTURED_CLIENT,
+  caller: DESKTOP_RPC_CALLER,
+  clientId: 'desktop-renderer',
+  connectionId: 'desktop-renderer:42:1'
+}
+
+const methods = [...STRUCTURED_AGENT_SESSION_USER_BASH_METHODS]
+const runtimeOverrides = { subscribeToPtyExit: () => () => {} }
+
+beforeEach(() => {
+  launchUserBashPty.mockReset()
+  attachUserBashCapture.mockReset()
+  attachUserBashCapture.mockReturnValue({
+    dispose: vi.fn(),
+    finish: vi.fn(async () => null)
+  })
+  launchUserBashPty.mockResolvedValue({
+    status: 'running',
+    ptyId: 'pty-1',
+    handle: 'handle-1',
+    cwd: '/repo',
+    shell: '/bin/zsh'
+  })
+  warmHost()
+})
+
+afterEach(() => {
+  clearStructuredHostStub()
+})
+
+describe('structured-agent-session user bash RPC', () => {
+  it('parses strict params only', () => {
+    expect(StartUserBashParams.safeParse({ sessionId: SESSION, command: 'id' }).success).toBe(true)
+    expect(
+      StartUserBashParams.safeParse({
+        sessionId: SESSION,
+        command: 'id',
+        workspaceId: 'forged'
+      }).success
+    ).toBe(false)
+    expect(
+      ExcludeUserBashParams.safeParse({ sessionId: SESSION, runId: 'run-1', excluded: true })
+        .success
+    ).toBe(true)
+  })
+
+  it('refuses non-desktop callers through the real registration', async () => {
+    const dispatcher = new RpcDispatcher({
+      runtime: { getRuntimeId: () => 'rt-1' } as never,
+      methods
+    })
+    const req = {
+      id: 'req-1',
+      authToken: 'tok',
+      method: 'agentSession.startUserBash',
+      params: { sessionId: SESSION, command: 'id' }
+    }
+    const cliOpts = {
+      clientKind: 'runtime' as const,
+      clientCapabilities: [CLI_AGENT_CALLER_CLIENT_CAPABILITY]
+    }
+    expect(await dispatcher.dispatch(req, cliOpts)).toMatchObject({
+      ok: false,
+      error: { code: 'forbidden' }
+    })
+    expect(launchUserBashPty).not.toHaveBeenCalled()
+  })
+
+  it('admits the proven local desktop caller through the real registration', async () => {
+    warmHost()
+    const dispatcher = new RpcDispatcher({
+      runtime: {
+        getRuntimeId: () => 'rt-1',
+        subscribeToPtyExit: () => () => {}
+      } as never,
+      methods
+    })
+    const req = {
+      id: 'req-1',
+      authToken: 'tok',
+      method: 'agentSession.startUserBash',
+      params: { sessionId: SESSION, command: 'id' }
+    }
+    const desktopOpts = desktopRuntimeDispatchOptions(
+      'desktop-renderer:42:1',
+      new AbortController().signal,
+      req.method
+    )
+    const response = await dispatcher.dispatch(req, desktopOpts)
+    expect(response).toMatchObject({
+      ok: true,
+      result: { ptyId: 'pty-1', handle: 'handle-1', cwd: '/repo' }
+    })
+    expect(launchUserBashPty).toHaveBeenCalledWith(expect.anything(), {
+      workspaceId: 'workspace-1',
+      command: 'id',
+      cols: undefined,
+      rows: undefined
+    })
+  })
+
+  it('derives workspaceId from the session host, never client input', async () => {
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd', workspaceId: 'forged' },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({ ok: false })
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd' },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({
+      ok: true,
+      result: expect.objectContaining({ cwd: '/repo' })
+    })
+    expect(launchUserBashPty).toHaveBeenCalledWith(expect.anything(), {
+      workspaceId: 'workspace-1',
+      command: 'pwd',
+      cols: undefined,
+      rows: undefined
+    })
+  })
+
+  it('refuses remote session locations without launching', async () => {
+    warmHost({
+      attentionReads: {
+        workspace: async () => [],
+        sessionLocation: () => ({
+          executionHostId: 'ssh:host-1',
+          wslDistro: null,
+          workspaceId: 'workspace-1',
+          workspaceKind: 'git-worktree'
+        })
+      }
+    })
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd' },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({ ok: false })
+    expect(launchUserBashPty).not.toHaveBeenCalled()
+  })
+
+  it('fails closed when one-shot isolation is unavailable on the host', async () => {
+    launchUserBashPty.mockRejectedValue(new Error('one_shot_isolation_unsupported'))
+    await expect(
+      call(
+        'agentSession.startUserBash',
+        { sessionId: SESSION, command: 'pwd' },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({ ok: false })
+  })
+
+  it('excludes an existing run without calling host.send', async () => {
+    const host = hostStub()
+    const send = vi.spyOn(host, 'send')
+    const appendItem = vi.fn(async () => undefined)
+    setStructuredAgentSessionHost(
+      Object.assign(host, {
+        attentionReads: {
+          sessionLocation: () => localLocation
+        },
+        conversation: async () => ({
+          journal: {
+            reads: {
+              userBashItems: async () => ({
+                sessionId: SESSION,
+                cursor: { epoch: 'e1', sequence: 1 },
+                items: [
+                  {
+                    itemId: 'item:1',
+                    revision: 1,
+                    sequence: 1,
+                    observedAt: 1,
+                    body: userBashBody(RUN_RECORD)
+                  }
+                ],
+                submissions: []
+              })
+            },
+            appendItem
+          }
+        }),
+        serialize: async (_id: string, task: () => Promise<void>) => {
+          await task()
+        },
+        deps: {
+          store: { getConversation: () => ({ currentFence: 1 }) }
+        }
+      })
+    )
+    await expect(
+      call(
+        'agentSession.excludeUserBash',
+        { sessionId: SESSION, runId: RUN_RECORD.runId, excluded: true },
+        desktopClient,
+        runtimeOverrides,
+        methods
+      )
+    ).resolves.toMatchObject({
+      ok: true,
+      result: { runId: RUN_RECORD.runId, excluded: true }
+    })
+    expect(appendItem).toHaveBeenCalledWith(
+      { provider: 'orca', clientMessageId: userBashClientMessageId(RUN_RECORD.runId) },
+      userBashBody({ ...RUN_RECORD, excluded: true }),
+      expect.objectContaining({ turnScope: { kind: 'thread' } })
+    )
+    expect(send).not.toHaveBeenCalled()
+  })
+})

@@ -32,11 +32,13 @@ describe('the workspace tier’s method table', () => {
 
   it("gives teammates every chat method the owner has, except the host's own restart and tool plumbing", () => {
     const hostOnly = new Set([
+      'agentSession.excludeUserBash',
       'agentSession.restartContinue',
       'agentSession.restartLaunchSettled',
       'agentSession.restartResumable',
       'agentSession.restartResumableDismiss',
       'agentSession.restartResume',
+      'agentSession.startUserBash',
       'agentSession.subscribeTurnCompletions',
       'agentSession.toolCaller'
     ])
